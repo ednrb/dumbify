@@ -577,6 +577,43 @@ function checkPlaybackHealth() {
   }, 4000)
 }
 
+// YouTube's own fullscreen takes the whole document, which here is the reading view. Every
+// way into it is answered with the player instead.
+function bindFullscreen() {
+  onFullscreenChange = () => {
+    const container = playerContainer()
+    if (container) container.classList.toggle('ytp-fullscreen', !!document.fullscreenElement)
+    if (!document.fullscreenElement) {
+      requestAnimationFrame(() => {
+        fitPlayer()
+        syncPlayerAspect()
+      })
+    }
+  }
+  onFullscreenClick = (e) => {
+    const target = e.target as HTMLElement | null
+    const hit = e.type === 'dblclick'
+      ? movedPlayer?.contains(target) && !target?.closest('.ytp-chrome-bottom, .ytp-popup')
+      : target?.closest?.('.ytp-fullscreen-button')
+    if (!hit) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    toggleFullscreen()
+  }
+  onFullscreenKey = (e) => {
+    if (e.key !== 'f' && e.key !== 'F') return
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    if (isTypingTarget(e.target)) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    toggleFullscreen()
+  }
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  document.addEventListener('click', onFullscreenClick, true)
+  document.addEventListener('dblclick', onFullscreenClick, true)
+  document.addEventListener('keydown', onFullscreenKey, true)
+}
+
 function movePlayerNow(target: HTMLElement, el: HTMLElement) {
   if (movedPlayer) return
   if (DEBUG) console.log('[Dumbify] player found:', el.tagName, el.id || el.className)
@@ -593,6 +630,7 @@ function movePlayerNow(target: HTMLElement, el: HTMLElement) {
   }
   fitPlayer()
   bindAspectSync()
+  bindFullscreen()
   checkPlaybackHealth()
 }
 
@@ -668,6 +706,7 @@ function restorePlayer() {
   }
   if (onFullscreenClick) {
     document.removeEventListener('click', onFullscreenClick, true)
+    document.removeEventListener('dblclick', onFullscreenClick, true)
     onFullscreenClick = null
   }
   if (onFullscreenKey) {
@@ -1277,37 +1316,6 @@ function buildWatchPage(nav: NavigationState) {
         screen.appendChild(h('p', { class: 'df-play-label', text: 'This video isn’t available right now.' }))
       }
     }, 10000)
-  }
-
-  if (movedPlayer && !onFullscreenChange) {
-    onFullscreenChange = () => {
-      const container = playerContainer()
-      if (container) container.classList.toggle('ytp-fullscreen', !!document.fullscreenElement)
-      if (!document.fullscreenElement) {
-        requestAnimationFrame(() => {
-          fitPlayer()
-          syncPlayerAspect()
-        })
-      }
-    }
-    onFullscreenClick = (e) => {
-      const target = e.target as HTMLElement | null
-      if (!target?.closest?.('.ytp-fullscreen-button')) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      toggleFullscreen()
-    }
-    onFullscreenKey = (e) => {
-      if (e.key !== 'f' && e.key !== 'F') return
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (isTypingTarget(e.target)) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      toggleFullscreen()
-    }
-    document.addEventListener('fullscreenchange', onFullscreenChange)
-    document.addEventListener('click', onFullscreenClick, true)
-    document.addEventListener('keydown', onFullscreenKey, true)
   }
 
   const data = extractWatchData()

@@ -16,6 +16,8 @@ export default defineManifest(({ mode }) => {
     content_scripts: [
       {
         matches: ['https://www.youtube.com/*'],
+        // The bare player, which pop-out extensions open in a window of its own.
+        exclude_matches: ['https://www.youtube.com/embed/*'],
         js: ['src/content.ts'],
         run_at: 'document_start',
       },

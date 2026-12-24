@@ -4,6 +4,7 @@ import {
   parseJSONBlock, tryFindInText, parseInitialData, extractText, nodeText,
   channelHandlePath, fmtSec, parseCountText, continuationTokenOf,
   selectedTabContent, vidFromRenderer, vidFromLockup, collectItemVideos, sectionHeaderText,
+  extractChannelPlaylists,
 } from '../src/core/DataExtractor.ts'
 
 // ---- parseJSONBlock: the hand-rolled brace matcher every feed depends on ----
@@ -216,6 +217,32 @@ test('vidFromRenderer: live badge detected', () => {
 test('vidFromLockup: requires contentId and metadata', () => {
   assert.equal(vidFromLockup({}), null)
   assert.equal(vidFromLockup({ contentId: 'x' }), null)
+})
+
+// Feeds and search mix playlists in with the videos, in the same lockup. Opening one as
+// /watch?v=<playlist id> got YouTube's "This video is unavailable" (#69).
+test('vidFromLockup: a playlist or podcast opens as a playlist', () => {
+  for (const contentType of ['LOCKUP_CONTENT_TYPE_PLAYLIST', 'LOCKUP_CONTENT_TYPE_PODCAST']) {
+    const v = vidFromLockup({
+      contentId: 'PLHD44KRu8Ods', contentType,
+      metadata: { lockupMetadataViewModel: { title: { content: 'lofi' } } },
+    })
+    assert.equal(v?.url, '/playlist?list=PLHD44KRu8Ods')
+  }
+})
+
+test('a mix opens on its first video, as it has no playlist page', () => {
+  const mix = {
+    contentId: 'RDfJ9rUzIMcZQ', contentType: 'LOCKUP_CONTENT_TYPE_PLAYLIST',
+    metadata: { lockupMetadataViewModel: { title: { content: 'Mix' } } },
+    rendererContext: { commandContext: { onTap: { innertubeCommand: { watchEndpoint: { videoId: 'fJ9rUzIMcZQ', playlistId: 'RDfJ9rUzIMcZQ' } } } } },
+  }
+  const url = '/watch?v=fJ9rUzIMcZQ&list=RDfJ9rUzIMcZQ'
+  assert.equal(vidFromLockup(mix)?.url, url)
+  const feed = { contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: [
+    { richItemRenderer: { content: { lockupViewModel: mix } } },
+  ] } } } }] } } }
+  assert.equal(extractChannelPlaylists(feed)[0]?.url, url)
 })
 
 test('vidFromLockup: pulls title, channel, views, published', () => {

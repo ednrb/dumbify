@@ -200,7 +200,7 @@ function route(url) {
   if (u.pathname === '/' || u.pathname === '') return { status: 200, contentType: 'text/html', body: homePage() }
   if (u.pathname === '/feed/subscriptions') return { status: 200, contentType: 'text/html', body: subscriptionsPage() }
   if (u.pathname === '/feed/history') return { status: 200, contentType: 'text/html', body: historyPage() }
-  if (u.pathname === '/watch') return { status: 200, contentType: 'text/html', body: watchPage() }
+  if (u.pathname === '/watch' || u.pathname.startsWith('/embed/')) return { status: 200, contentType: 'text/html', body: watchPage() }
   if (u.pathname.startsWith('/channel/') || u.pathname.startsWith('/@')) {
     return { status: 200, contentType: 'text/html', body: page({ initialData: { contents: { twoColumnBrowseResultsRenderer: { tabs: [] } } } }) }
   }

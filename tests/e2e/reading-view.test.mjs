@@ -342,6 +342,15 @@ describe('reading view', { skip }, () => {
     assert.ok(video.width >= 600, `video is ${video.width}px wide at 1280`)
   })
 
+  test('a popped-out player is left to YouTube', async () => {
+    // Pop-out extensions open /embed/<id> in a window of its own; the reading view took
+    // it over and sent it to the home page (#68).
+    const p = await h.youtube('/embed/vid00000000', { waitFor: '#movie_player' })
+    await p.waitForTimeout(500)
+    assert.equal(new URL(p.url()).pathname, '/embed/vid00000000')
+    assert.equal(await p.locator('#dumbify-root').count(), 0)
+  })
+
   test('watch page: in split, the comments keep their distance from the playlist', async () => {
     await h.setSettings({ ...V2, watchLayout: 'split' })
     const p = await h.youtube('/watch?v=vid00000000&list=PLe2e00000', { waitFor: '.df-watch-title' })
@@ -628,4 +637,34 @@ describe('reduced motion', { skip }, () => {
     const tile = o.locator('.preset-art.is-live').first()
     assert.equal(await tile.evaluate((el) => getComputedStyle(el).animationName), 'none')
   })
+})
+
+test('watch page: fullscreen is the video, not the page around it', { skip }, async (t) => {
+  // A browser of its own: headless Chromium grants no fullscreen once its first window
+  // has been closed, which is how the tests above start.
+  const h = await launch()
+  t.after(() => h.close())
+  // The fixture's player never reports ready, so it is moved in late - which once left
+  // the fullscreen controls unhandled (#70).
+  const p = await h.youtube('/watch?v=vid00000000', { waitFor: '.df-native-player' })
+  await p.evaluate(() => {
+    const player = document.getElementById('movie_player')
+    player.insertAdjacentHTML('beforeend', '<div class="ytp-chrome-bottom"><button class="ytp-fullscreen-button" style="position:absolute;bottom:0;right:0">F</button></div>')
+    // What YouTube's own player does: the whole document.
+    const native = () => document.documentElement.requestFullscreen()
+    player.addEventListener('dblclick', native)
+    player.querySelector('button').addEventListener('click', native)
+  })
+  const full = () => p.evaluate(() => document.fullscreenElement?.id ?? null)
+  for (const [how, act] of [
+    ['button', () => p.click('.ytp-fullscreen-button')],
+    ['f', () => p.keyboard.press('f')],
+    ['double-click', () => p.dblclick('#movie_player', { position: { x: 200, y: 150 } })],
+  ]) {
+    await act()
+    await h.until(async () => (await full()) !== null, { what: `fullscreen by ${how}` })
+    assert.equal(await full(), 'movie_player', how)
+    await p.evaluate(() => document.exitFullscreen())
+    await h.until(async () => (await full()) === null, { what: 'leaving fullscreen' })
+  }
 })
