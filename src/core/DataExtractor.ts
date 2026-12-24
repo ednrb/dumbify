@@ -634,6 +634,16 @@ function vidFromShortsLockup(sl: any): Video | null {
   }
 }
 
+// One lockup shape carries videos, playlists, podcasts and mixes, and only contentType
+// says which. A mix (RD...) has no playlist page - YouTube calls it "unviewable" - so it
+// opens on its first video.
+function lockupUrl(lockup: any): string {
+  const id = lockup.contentId
+  if (!/_(PLAYLIST|PODCAST|ALBUM)$/.test(lockup.contentType ?? '')) return `/watch?v=${id}`
+  const first = lockup.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint?.videoId
+  return id.startsWith('RD') && first ? `/watch?v=${first}&list=${id}` : `/playlist?list=${id}`
+}
+
 export function vidFromLockup(lockup: any): Video | null {
   if (!lockup?.contentId || !lockup?.metadata?.lockupMetadataViewModel) return null
 
@@ -692,7 +702,7 @@ export function vidFromLockup(lockup: any): Video | null {
     title,
     channel,
     channelId,
-    url: `/watch?v=${lockup.contentId}`,
+    url: lockupUrl(lockup),
     views,
     published,
     duration,
@@ -1325,7 +1335,7 @@ function playlistFromLockup(lockup: any): PlaylistItem | null {
     }
     if (videoCount) break
   }
-  return { id: lockup.contentId, title, videoCount, url: `/playlist?list=${lockup.contentId}` }
+  return { id: lockup.contentId, title, videoCount, url: lockupUrl(lockup) }
 }
 
 function playlistFromGridRenderer(r: any): PlaylistItem | null {
