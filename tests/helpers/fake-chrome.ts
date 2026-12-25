@@ -9,6 +9,8 @@ export interface FakeChrome {
   writes: [string, unknown][]
   /** Make the next set() fail with this message, as chrome.runtime.lastError does. */
   failNextSet(message: string): void
+  /** Make the next get() of `key` fail, as a corrupt or closing store does. */
+  failNextGet(key: string): void
   install(): void
 }
 
@@ -17,6 +19,7 @@ export function fakeChrome(initial: Record<string, unknown> = {}): FakeChrome {
   const writes: [string, unknown][] = []
   const listeners = new Set<Listener>()
   let failure: string | null = null
+  let failingKey: string | null = null
   const turn = () => new Promise((r) => setTimeout(r, 0))
 
   const emit = (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>) => {
@@ -26,6 +29,10 @@ export function fakeChrome(initial: Record<string, unknown> = {}): FakeChrome {
   const local = {
     async get(key: string) {
       await turn()
+      if (key === failingKey) {
+        failingKey = null
+        throw new Error('IO error')
+      }
       return data.has(key) ? { [key]: structuredClone(data.get(key)) } : {}
     },
     async set(items: Record<string, unknown>) {
@@ -60,6 +67,7 @@ export function fakeChrome(initial: Record<string, unknown> = {}): FakeChrome {
     data,
     writes,
     failNextSet(message: string) { failure = message },
+    failNextGet(key: string) { failingKey = key },
     install() {
       ;(globalThis as any).chrome = { storage: { local } }
     },

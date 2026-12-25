@@ -351,7 +351,8 @@ function renderChannelHead(ch: Channel, videos: Video[], before: HTMLElement) {
 }
 
 function parseViews(v: string): number {
-  const m = v.replace(/,/g, '').match(/([\d.]+)\s*([KMB])?/i)
+  // "1,234" and "45.248" group thousands; "3,4 Mio." is a decimal.
+  const m = v.replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.').match(/([\d.]+)\s*([KMB])?/i)
   if (!m) return 0
   return (parseFloat(m[1]) || 0) * ({ K: 1e3, M: 1e6, B: 1e9 }[m[2]?.toUpperCase() ?? ''] ?? 1)
 }

@@ -75,6 +75,24 @@ test('a failed write rejects with a readable message and does not poison the que
   assert.equal((await getSettings()).layout, 'table')
 })
 
+// A failed read used to look like "nothing stored", so the next change was saved over the defaults.
+test('a change whose read fails is refused, and what was stored stays', async () => {
+  await addUpload(record('up-1'), INFO, { layout: 'cards' })
+  const before = structuredClone([...chrome.data])
+  const changes: [string, () => Promise<unknown>][] = [
+    [SETTINGS_KEY, () => setSettings({ density: 'compact' })],
+    [SETTINGS_KEY, () => resetSettings()],
+    [SETTINGS_KEY, () => deleteUpload('up-1')],
+    [UPLOADS_KEY, () => deleteUpload('up-1')],
+    [UPLOADS_KEY, () => addUpload(record('up-2'), INFO)],
+  ]
+  for (const [key, change] of changes) {
+    chrome.failNextGet(key)
+    await assert.rejects(change(), /IO error/)
+    assert.deepEqual([...chrome.data], before)
+  }
+})
+
 test('the first write after an update files the v1 background in the gallery before dropping it', async () => {
   chrome = fakeChrome({ [SETTINGS_KEY]: V1_WITH_BACKGROUND })
   chrome.install()

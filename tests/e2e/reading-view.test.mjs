@@ -296,7 +296,7 @@ describe('reading view', { skip }, () => {
     await p.waitForSelector('.df-item-channel-link')
     const [tab] = await Promise.all([
       h.context.waitForEvent('page'),
-      p.locator('.df-item-channel-link').first().click({ modifiers: ['Control'] }),
+      p.locator('.df-item-channel-link').first().click({ modifiers: ['ControlOrMeta'] }),
     ])
     await tab.waitForURL(/\/channel\/UC/)
     assert.equal(new URL(p.url()).pathname, '/')

@@ -211,12 +211,15 @@ export function dataUrlBytes(dataUrl: string): number {
   return Math.max(0, Math.floor((b64 * 3) / 4) - pad)
 }
 
+// These end up inside CSS url("…"), so one must not be able to close the quote.
+const isDataUrl = (v: unknown) => typeof v === 'string' && v.startsWith('data:') && !/["\\\n\r\f]/.test(v)
+
 /** Validates a record read back from storage or a backup file. */
 export function isWallpaperRecord(v: unknown): v is WallpaperRecord {
   if (typeof v !== 'object' || v === null) return false
   const r = v as Record<string, unknown>
   return typeof r.id === 'string' && r.id.length > 0 &&
-    typeof r.dataUrl === 'string' && r.dataUrl.startsWith('data:') &&
+    isDataUrl(r.dataUrl) && (!r.posterUrl || isDataUrl(r.posterUrl)) &&
     (r.kind === 'image' || r.kind === 'animated' || r.kind === 'video') &&
     typeof r.mime === 'string'
 }

@@ -32,33 +32,30 @@ function storageArea(): chrome.storage.StorageArea | null {
 
 const NO_CONTEXT = 'Dumbify lost its connection to the extension. Reload the page.'
 
-// Reads degrade to "nothing stored", so callers fall back to the defaults and the
-// reading view still renders rather than dying on a rejected promise.
-async function get(key: string): Promise<unknown> {
-  try {
-    return (await storageArea()?.get(key))?.[key] ?? null
-  } catch {
-    return null
-  }
-}
-
-// Writes cannot degrade quietly - a save that did not happen must say so, and it
-// rejects with a message worth showing.
-async function write(work: (area: chrome.storage.StorageArea) => Promise<void>): Promise<void> {
+// A save that did not happen must say so, with a message worth showing.
+async function withStorage<T>(work: (area: chrome.storage.StorageArea) => Promise<T>): Promise<T> {
   const area = storageArea()
   if (!area) throw new Error(NO_CONTEXT)
   try {
-    await work(area)
+    return await work(area)
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Could not save to extension storage'
+    const message = err instanceof Error ? err.message : 'Could not reach extension storage'
     throw new Error(/context invalidated/i.test(message) ? NO_CONTEXT
       : /quota/i.test(message) ? 'There isn’t room to store that. Try a smaller file.'
       : message)
   }
 }
 
-const set = (key: string, value: unknown) => write((area) => area.set({ [key]: value }))
-const remove = (key: string) => write((area) => area.remove(key))
+const set = (key: string, value: unknown) => withStorage((area) => area.set({ [key]: value }))
+const remove = (key: string) => withStorage((area) => area.remove(key))
+
+// For a read whose result is written back: failing here has to stop the write, or
+// "nothing stored" would be saved over what is.
+const read = (key: string): Promise<unknown> => withStorage(async (area) => (await area.get(key))[key] ?? null)
+
+// Reads for display degrade to "nothing stored", so callers fall back to the defaults and
+// the reading view still renders rather than dying on a rejected promise.
+const get = (key: string): Promise<unknown> => read(key).catch(() => null)
 
 // setSettings is a read-modify-write. Two in flight at once - a double-click in the
 // popup, a slider and a toggle - both read the same old object and the second write
@@ -76,13 +73,15 @@ export async function getUploads(): Promise<UploadSummary[]> {
   return normalizeUploads(await get(UPLOADS_KEY))
 }
 
+const uploadsToChange = async () => normalizeUploads(await read(UPLOADS_KEY))
+
 /**
  * Files an upload in the gallery: the bytes first, then the list that names them, so
  * nothing ever lists bytes that are not there. Makes room by dropping the oldest uploads
  * not in `keep`, and returns them.
  */
 async function storeUpload(record: WallpaperRecord, info: Partial<StillInfo> | null, keep: string[] = []): Promise<UploadSummary[]> {
-  const before = await getUploads()
+  const before = await uploadsToChange()
   await set(uploadKey(record.id), record)
   const { kept, removed } = pruneUploads(withUpload(before, summarize(record, info)), new Set([record.id, ...keep]))
   try {
@@ -109,13 +108,13 @@ function legacyRecord(bg: string): WallpaperRecord {
 async function migrateLegacyWallpaper(raw: unknown): Promise<void> {
   const bg = legacyBackground(raw)
   if (!bg) return
-  if (isWallpaperRecord(await get(uploadKey(LEGACY_UPLOAD_ID)))) return
+  if (isWallpaperRecord(await read(uploadKey(LEGACY_UPLOAD_ID)))) return
   await storeUpload(legacyRecord(bg), null)
 }
 
 /** The settings, for a write that will replace them: a v1 image is filed first, or it would be lost. */
 async function settingsToChange(): Promise<DumbifySettings> {
-  const raw = await get(SETTINGS_KEY)
+  const raw = await read(SETTINGS_KEY)
   await migrateLegacyWallpaper(raw)
   return normalizeSettings(raw)
 }
@@ -140,7 +139,7 @@ export function setSettings(partial: Partial<DumbifySettings>): Promise<DumbifyS
 /** Moves v1 data into place. Safe to call repeatedly; the service worker calls it on update. */
 export function migrateStorage(): Promise<void> {
   return enqueue(async () => {
-    const raw = await get(SETTINGS_KEY)
+    const raw = await read(SETTINGS_KEY)
     if (raw === null || (raw as { version?: unknown }).version !== undefined) return
     await migrateLegacyWallpaper(raw)
     await set(SETTINGS_KEY, normalizeSettings(raw))
@@ -218,12 +217,13 @@ export function deleteUpload(id: string): Promise<DumbifySettings> {
   return enqueue(async () => {
     // Written back even when unchanged: a v1 object still holding its image inline would
     // otherwise bring a deleted "Background image" straight back.
-    let settings = normalizeSettings(await get(SETTINGS_KEY))
+    let settings = normalizeSettings(await read(SETTINGS_KEY))
+    const uploads = await uploadsToChange()
     if (settings.wallpaper.source === 'upload' && settings.wallpaper.uploadId === id) {
       settings = applySettingsPatch(settings, { wallpaper: { ...NO_WALLPAPER } })
     }
     await set(SETTINGS_KEY, settings)
-    await set(UPLOADS_KEY, (await getUploads()).filter((u) => u.id !== id))
+    await set(UPLOADS_KEY, uploads.filter((u) => u.id !== id))
     await remove(uploadKey(id))
     return settings
   })
@@ -240,7 +240,7 @@ export async function completeUploads(analyze: (record: WallpaperRecord) => Prom
     const info = record ? await analyze(record) : null
     if (!info) continue
     await enqueue(async () => {
-      const list = await getUploads()
+      const list = await uploadsToChange()
       const i = list.findIndex((u) => u.id === pending.id)
       if (i === -1) return // deleted meanwhile
       const u = list[i]
@@ -256,7 +256,7 @@ export async function completeUploads(analyze: (record: WallpaperRecord) => Prom
       await set(UPLOADS_KEY, list)
       // The settings carry the colours too: the first paint and "accent from wallpaper"
       // read them there.
-      const s = await getSettings()
+      const s = normalizeSettings(await read(SETTINGS_KEY))
       const ref = s.wallpaper
       if (ref.source === 'upload' && ref.uploadId === u.id && (!ref.average || !ref.vibrant)) {
         await set(SETTINGS_KEY, applySettingsPatch(s, {

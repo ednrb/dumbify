@@ -160,7 +160,7 @@ src/
     analyze.ts       thumbnails and colours for an upload (no DOM, so the service worker can run it)
     backup.ts        export / import
     color.ts         contrast and colour maths
-    DataExtractor, FeatureManager, PageManager, UIEngine
+    DataExtractor, PageManager, UIEngine
   features/
     shell.ts         sidebar, top bar, search, keyboard shortcuts
     view-menu.ts     the in-page ••• menu

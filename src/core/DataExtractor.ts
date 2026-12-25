@@ -258,7 +258,9 @@ function extractSearchItems(data: any): SearchItem[] {
   return sink.items
 }
 
-function extractChannelHeader(data: any): Channel | null {
+const counted = (n: string, noun: string) => `${n} ${noun}${n === '1' ? '' : 's'}`
+
+export function extractChannelHeader(data: any): Channel | null {
   const meta = data?.metadata?.channelMetadataRenderer
   const h = data?.header?.c4TabbedHeaderRenderer
   const id = h?.channelId || meta?.externalId
@@ -270,7 +272,12 @@ function extractChannelHeader(data: any): Channel | null {
     ?.metadata?.contentMetadataViewModel?.metadataRows ?? []
   for (const part of rows.flatMap((row: any) => row.metadataParts ?? [])) {
     const t = part?.text?.content ?? ''
-    if (/subscriber/i.test(t)) subscribers = t
+    if (part?.leadingIcon) {
+      // "15.8M505": both counts in one string, with the second's icon marking the join.
+      const join = part.text?.attachmentRuns?.[0]?.startIndex ?? t.length
+      subscribers = counted(t.slice(0, join), 'subscriber')
+      if (join < t.length) videoCount = counted(t.slice(join), 'video')
+    } else if (/subscriber/i.test(t)) subscribers = t
     else if (/video/i.test(t)) videoCount = t
   }
   const sub = extractSubscriptionInfo(data, id)
@@ -476,12 +483,17 @@ function vidFromShortsLockup(sl: any): Video | null {
 // One lockup shape carries videos, playlists, podcasts and mixes, and only contentType
 // says which. A mix (RD...) has no playlist page - YouTube calls it "unviewable" - so it
 // opens on its first video.
+const PLAYLIST_LOCKUP = /_(PLAYLIST|PODCAST|ALBUM|COURSE)$/
+
 function lockupUrl(lockup: any): string {
   const id = lockup.contentId
-  if (!/_(PLAYLIST|PODCAST|ALBUM)$/.test(lockup.contentType ?? '')) return `/watch?v=${id}`
+  if (!PLAYLIST_LOCKUP.test(lockup.contentType ?? '')) return `/watch?v=${id}`
   const first = lockup.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint?.videoId
   return id.startsWith('RD') && first ? `/watch?v=${first}&list=${id}` : `/playlist?list=${id}`
 }
+
+const VIEWS_TEXT = /^(no|[\d.,]+\s*[kmb]?\+?)\s*(views?|watching)$/i
+const DATE_TEXT = /\d.*\bago$|^(premiered|streamed)\b.*\d|\d{1,2}, \d{4}$/i
 
 export function vidFromLockup(lockup: any): Video | null {
   if (!lockup?.contentId || !lockup?.metadata?.lockupMetadataViewModel) return null
@@ -503,27 +515,31 @@ export function vidFromLockup(lockup: any): Video | null {
       ?.onTap?.innertubeCommand?.browseEndpoint?.browseId ?? ''
   }
 
-  if (rows[0]?.metadataParts?.[0]) {
-    const t = extractText(rows[0].metadataParts[0].text)
-    if (t && !/views?|ago\b|premiered|streamed/i.test(t)) channel = t
-  }
-  for (const row of rows) {
-    for (const part of row?.metadataParts ?? []) {
-      const t = extractText(part?.text)
-      if (!t) continue
-      for (const bit of t.split('•').map((s) => s.trim()).filter(Boolean)) {
-        // View counts are usually abbreviated ("379K views", "3.1M views"), not just
-        // plain digits - the K/M/B suffix sits between the number and "views".
-        if (!views && /[\d.,]+\s*[kmb]?\+?\s*views?/i.test(bit)) views = bit
-        else if (!published && /ago|premiered|streamed|yesterday|today|\d{1,2}, \d{4}/i.test(bit)) published = bit
-      }
+  const badges = (lockup.contentImage?.thumbnailViewModel?.overlays ?? [])
+    .flatMap((o: any) => o?.thumbnailBottomOverlayViewModel?.badges ?? [])
+    .map((b: any) => b?.thumbnailBadgeViewModel)
+  const live = badges.some((b: any) => b?.badgeStyle === 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE')
+
+  // Counts and dates carry an accessibilityLabel, and a view count an icon in place of the
+  // word "views". The older shape has neither, so there the text itself has to match.
+  for (const part of rows.flatMap((row: any) => row?.metadataParts ?? [])) {
+    const t = extractText(part?.text)
+    const bits = t.split('•').map((s) => s.trim()).filter(Boolean)
+    const labelled = !!(part?.accessibilityLabel || part?.leadingIcon)
+    if (part === rows[0]?.metadataParts?.[0] && !labelled
+      && !bits.some((bit) => VIEWS_TEXT.test(bit) || DATE_TEXT.test(bit))) {
+      channel = t
+      continue
+    }
+    for (const bit of bits) {
+      if (DATE_TEXT.test(bit)) published ||= bit
+      else if (live || VIEWS_TEXT.test(bit)) views ||= bit
+      else if (part.leadingIcon) views ||= counted(bit, 'view')
+      else if (labelled) published ||= bit
     }
   }
 
-  const badge = (lockup.contentImage?.thumbnailViewModel?.overlays ?? [])
-    .flatMap((o: any) => o?.thumbnailBottomOverlayViewModel?.badges ?? [])
-    .map((b: any) => extractText(b?.thumbnailBadgeViewModel)).find(Boolean)
-  const duration = badge ?? findDurationText(lockup)
+  const duration = badges.map(extractText).find(Boolean) ?? findDurationText(lockup)
 
   return {
     id: lockup.contentId,
@@ -534,7 +550,7 @@ export function vidFromLockup(lockup: any): Video | null {
     views,
     published,
     duration,
-    live: lockup.contentType === 'LOCKUP_CONTENT_TYPE_LIVE_STREAM',
+    live,
   }
 }
 
@@ -843,7 +859,7 @@ export interface PlaylistItem {
 
 function playlistFromLockup(lockup: any): PlaylistItem | null {
   if (!lockup?.contentId) return null
-  if (!/_(PLAYLIST|PODCAST|ALBUM)$/.test(lockup.contentType ?? '')) return null
+  if (!PLAYLIST_LOCKUP.test(lockup.contentType ?? '')) return null
   const lmv = lockup.metadata?.lockupMetadataViewModel
   const title = extractText(lmv?.title?.content)
   if (!title) return null
