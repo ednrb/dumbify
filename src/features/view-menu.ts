@@ -11,23 +11,19 @@ import { h, setSwitch, switchButton } from '../ui/dom'
 import { icon, type IconName } from '../ui/icons'
 import { shortcutLabel } from '../ui/routes'
 
-let open: { menu: HTMLElement; button: HTMLElement; close: () => void } | null = null
+let close: (() => void) | null = null
 
 export function closeViewMenu() {
-  open?.close()
+  close?.()
 }
 
-export function isViewMenuOpen(): boolean {
-  return !!open
-}
-
-function save(patch: Partial<DumbifySettings>) {
+export function save(patch: Partial<DumbifySettings>) {
   setSettings(patch).catch((err) => showToast(err instanceof Error ? err.message : 'Couldn’t save that change'))
 }
 
-export function openOptions(section?: string) {
+export function openOptions() {
   try {
-    chrome.runtime.sendMessage({ type: 'OPEN_OPTIONS', section })
+    chrome.runtime.sendMessage({ type: 'OPEN_OPTIONS' })
   } catch {
     showToast('Reload the page to open Settings')
   }
@@ -42,27 +38,13 @@ interface Choice<T extends string> {
 /** A radiogroup of small buttons. Returns a painter for external changes. */
 function segmented<T extends string>(label: string, choices: Choice<T>[], onPick: (v: T) => void) {
   const group = h('div', { class: 'df-seg', role: 'radiogroup', 'aria-label': label })
-  const buttons = choices.map((c) => {
-    const b = h('button', {
-      type: 'button', role: 'radio', 'aria-checked': 'false',
-      'aria-label': c.label, title: c.label,
-    }, c.icon ? icon(c.icon) : c.label)
-    b.addEventListener('click', () => {
-      paint(c.value)
-      onPick(c.value)
-    })
-    group.appendChild(b)
-    return b
+  const inputs = choices.map((c) => {
+    const input = h('input', { type: 'radio', name: `df-${label}`, class: 'df-sr-only', 'aria-label': c.label })
+    input.addEventListener('change', () => onPick(c.value))
+    group.appendChild(h('label', { title: c.label }, input, c.icon ? icon(c.icon) : c.label))
+    return input
   })
-  const paint = (v: T) => buttons.forEach((b, i) => b.setAttribute('aria-checked', String(choices[i].value === v)))
-  group.addEventListener('keydown', (e) => {
-    const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
-    if (i === -1 || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return
-    e.preventDefault()
-    const next = buttons[(i + (e.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length]
-    next.focus()
-    next.click()
-  })
+  const paint = (v: T) => inputs.forEach((input, i) => { input.checked = choices[i].value === v })
   return { el: group, paint }
 }
 
@@ -172,11 +154,7 @@ function buildMenu(): { menu: HTMLElement; unsubscribe: () => void } {
 }
 
 export function toggleViewMenu(button: HTMLElement) {
-  if (open) {
-    const wasThis = open.button === button
-    closeViewMenu()
-    if (wasThis) return
-  }
+  if (close) return close()
   const { menu, unsubscribe } = buildMenu()
   const anchor = button.parentElement!
   anchor.appendChild(menu)
@@ -196,17 +174,13 @@ export function toggleViewMenu(button: HTMLElement) {
   document.addEventListener('pointerdown', onDocPointer, true)
   document.addEventListener('keydown', onKey, true)
 
-  open = {
-    menu,
-    button,
-    close: () => {
-      unsubscribe()
-      document.removeEventListener('pointerdown', onDocPointer, true)
-      document.removeEventListener('keydown', onKey, true)
-      menu.remove()
-      button.setAttribute('aria-expanded', 'false')
-      open = null
-    },
+  close = () => {
+    unsubscribe()
+    document.removeEventListener('pointerdown', onDocPointer, true)
+    document.removeEventListener('keydown', onKey, true)
+    menu.remove()
+    button.setAttribute('aria-expanded', 'false')
+    close = null
   }
   menu.querySelector<HTMLElement>('[aria-checked="true"]')?.focus()
 }

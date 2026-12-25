@@ -1,6 +1,6 @@
 // A few DOM helpers shared by the reading view, the settings page and the popup.
 
-type Child = Node | string | number | null | undefined | false
+type Child = Node | string | null | false
 type Props = {
   class?: string
   text?: string
@@ -30,8 +30,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     }
   }
   for (const c of children) {
-    if (c === null || c === undefined || c === false) continue
-    el.append(typeof c === 'number' ? String(c) : c)
+    if (c) el.append(c)
   }
   return el
 }
@@ -43,21 +42,21 @@ const AVATAR_COLORS = [
 ]
 
 /** A stable colour per name, so a channel keeps its colour everywhere. */
-export function avatarColor(name: string): string {
+function avatarColor(name: string): string {
   let hash = 0
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length]
 }
 
 /** The first letter or digit of a name, skipping emoji, "@" and punctuation. */
-export function initialOf(name: string): string {
+function initialOf(name: string): string {
   const m = /[\p{L}\p{N}]/u.exec(name)
   return m ? m[0].toLocaleUpperCase() : '?'
 }
 
 /** A letter avatar. Dumbify shows no channel pictures - this is the text-first stand-in. */
-export function avatar(name: string, className = 'df-avatar'): HTMLElement {
-  const el = h('span', { class: className, 'aria-hidden': 'true', text: initialOf(name) })
+export function avatar(name: string): HTMLElement {
+  const el = h('span', { class: 'df-avatar', 'aria-hidden': 'true', text: initialOf(name) })
   el.style.setProperty('--df-avatar', avatarColor(name))
   return el
 }
@@ -76,6 +75,6 @@ export function switchButton(label: string, checked: boolean, onToggle: (next: b
   return btn
 }
 
-export function setSwitch(btn: Element | null | undefined, on: boolean) {
-  btn?.setAttribute('aria-checked', String(on))
+export function setSwitch(btn: Element, on: boolean) {
+  btn.setAttribute('aria-checked', String(on))
 }

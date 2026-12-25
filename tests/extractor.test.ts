@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  parseJSONBlock, tryFindInText, parseInitialData, extractText, nodeText,
-  channelHandlePath, fmtSec, parseCountText, continuationTokenOf,
+  parseJSONBlock, tryFindInText, parseInitialData, extractText,
+  channelHandlePath, parseCountText, continuationTokenOf,
   selectedTabContent, vidFromRenderer, vidFromLockup, collectItemVideos, sectionHeaderText,
   extractChannelPlaylists,
 } from '../src/core/DataExtractor.ts'
@@ -83,21 +83,6 @@ test('channelHandlePath: non-strings are empty', () => {
   assert.equal(channelHandlePath(42), '')
 })
 
-// ---- fmtSec ----
-
-test('fmtSec: under a minute', () => {
-  assert.equal(fmtSec(0), '0:00')
-  assert.equal(fmtSec(9), '0:09')
-  assert.equal(fmtSec(59), '0:59')
-})
-
-test('fmtSec: minutes and hours', () => {
-  assert.equal(fmtSec(60), '1:00')
-  assert.equal(fmtSec(3599), '59:59')
-  assert.equal(fmtSec(3600), '1:00:00')
-  assert.equal(fmtSec(3661), '1:01:01')
-})
-
 // ---- parseCountText ----
 
 test('parseCountText: plain integers', () => {
@@ -171,11 +156,7 @@ test('extractText: handles the shapes YouTube actually uses', () => {
   assert.equal(extractText(undefined), '')
 })
 
-test('nodeText: joins all runs, not just the first', () => {
-  assert.equal(nodeText({ runs: [{ text: 'a' }, { text: 'b' }] }), 'ab')
-})
-
-test('extractText: joins every run, matching nodeText', () => {
+test('extractText: joins every run', () => {
   // Was runs[0] only, which truncated any text YouTube split at a formatting boundary.
   assert.equal(extractText({ runs: [{ text: 'a' }, { text: 'b' }] }), 'ab')
 })

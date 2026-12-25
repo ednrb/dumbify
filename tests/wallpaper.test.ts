@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  MAX_ANIMATED_BYTES, MAX_VIDEO_BYTES, MIN_EDGE, classifyUpload, dataUrlBytes, dimensionProblem,
+  MAX_ANIMATED_BYTES, MAX_VIDEO_BYTES, MIN_EDGE, classifyUpload, dataUrlBytes, tooSmall,
   fitScale, formatBytes, gifFrameCount, isAnimatedGif, isAnimatedPng, isAnimatedWebp,
   isWallpaperRecord, mimeOfDataUrl, sniffMime,
 } from '../src/core/wallpaper.ts'
@@ -117,12 +117,9 @@ test('classifyUpload rejects what cannot be a wallpaper', () => {
   assert.ok('error' in classifyUpload(bytes(enc('<svg xmlns="x"></svg>')), 'image/svg+xml', 20))
 })
 
-test('dimensionProblem: small images only work tiled', () => {
-  assert.equal(dimensionProblem(1920, 1080, false), null)
-  assert.match(dimensionProblem(118, 12, false) ?? '', /Tile/)
-  assert.equal(dimensionProblem(118, 12, true), null)
-  assert.ok(dimensionProblem(0, 0, true))
-  assert.equal(dimensionProblem(MIN_EDGE, MIN_EDGE, false), null)
+test('tooSmall: the shorter side decides', () => {
+  assert.equal(tooSmall(MIN_EDGE, MIN_EDGE), false)
+  assert.equal(tooSmall(1180, 12), true)
 })
 
 test('fitScale only ever scales down', () => {

@@ -17,7 +17,7 @@ const RETIRE_AFTER_MS = 8000
  * What a sync should put on screen, as a string. Two syncs with the same key want the
  * same picture, so the second has at most to move it.
  */
-export function wallpaperKey(ref: WallpaperRef, still: boolean): string {
+function wallpaperKey(ref: WallpaperRef, still: boolean): string {
   if (ref.source === 'preset') return ref.presetId ? `preset:${ref.presetId}` : ''
   if (ref.source === 'upload' && ref.uploadId) {
     return `upload:${ref.uploadId}:${still && ref.kind !== 'image' ? 'still' : 'live'}`
@@ -65,11 +65,6 @@ export class WallpaperLayer {
     this.load = load
     document.addEventListener('visibilitychange', this.onVisibility)
     document.addEventListener('securitypolicyviolation', this.onViolation, true)
-  }
-
-  /** Current element, for tests and the preview. */
-  get element(): HTMLElement | null {
-    return this.el
   }
 
   /**
@@ -146,8 +141,6 @@ export class WallpaperLayer {
     this.clear()
     document.removeEventListener('visibilitychange', this.onVisibility)
     document.removeEventListener('securitypolicyviolation', this.onViolation, true)
-    for (const url of this.urls.values()) URL.revokeObjectURL(url)
-    this.urls.clear()
   }
 
   private async showImage(source: string, token: number) {
@@ -239,7 +232,7 @@ export class WallpaperLayer {
     this.io?.disconnect()
     this.io = null
     this.onScreen = true
-    if (!(el instanceof HTMLVideoElement) || typeof IntersectionObserver === 'undefined') return
+    if (!(el instanceof HTMLVideoElement)) return
     this.io = new IntersectionObserver((entries) => {
       this.onScreen = entries[entries.length - 1].isIntersecting
       this.syncPlayback()

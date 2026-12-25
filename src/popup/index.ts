@@ -1,15 +1,15 @@
 import '../ui/controls.css'
 import './popup.css'
 import '../styles/fonts.css'
-import { ACCENTS, ACCENT_THEME, getPreset, getTheme, themesFor } from '../core/themes'
-import { resolveScheme, systemPrefersDark, wallpaperShowing } from '../core/appearance'
+import { getPreset, themesFor } from '../core/themes'
+import { activeTheme, resolveScheme, systemPrefersDark, wallpaperShowing } from '../core/appearance'
 import { FONT_SIZE_MAX, FONT_SIZE_MIN } from '../core/settings'
 import { getUploads } from '../core/storage'
 import { SettingsStore } from '../ui/store'
-import { followSystem, paintFromCache, themePage } from '../ui/page-theme'
+import { paintFromCache, themePage } from '../ui/page-theme'
 import { h } from '../ui/dom'
 import { brandMark, icon } from '../ui/icons'
-import { segmented, toggle } from '../ui/controls'
+import { accentPicker, radios, segmented, showWhen, toggle } from '../ui/controls'
 import { RATE_URL } from '../ui/rate'
 
 paintFromCache()
@@ -23,69 +23,28 @@ function label(iconName: Parameters<typeof icon>[0], text: string, extra?: HTMLE
   return h('span', { class: 'pop-label' }, icon(iconName), text, extra ?? null)
 }
 
-/** The theme row: a dot per theme for the mode in use, and the chosen one's name. */
-function themeDots(store: SettingsStore): { dots: HTMLElement; name: HTMLElement } {
+/** The theme row: a dot per theme for one mode, shown while that mode is in use. */
+function themeDots(store: SettingsStore, scheme: 'light' | 'dark'): HTMLElement {
+  const key = scheme === 'dark' ? 'darkTheme' : 'lightTheme'
   const wrap = h('div', { class: 'theme-dots', role: 'radiogroup', 'aria-label': 'Theme' })
-  const name = h('span', { class: 'pop-label-value' })
-  let scheme: 'light' | 'dark' | null = null
-  const draw = () => {
-    const s = store.value
-    const next = resolveScheme(s, systemPrefersDark())
-    name.textContent = getTheme(next === 'dark' ? s.darkTheme : s.lightTheme, next).name
-    if (next === scheme) {
-      wrap.querySelectorAll<HTMLInputElement>('input').forEach((i) => { i.checked = i.value === (next === 'dark' ? s.darkTheme : s.lightTheme) })
-      return
-    }
-    scheme = next
-    wrap.replaceChildren()
-    for (const t of themesFor(next)) {
-      const input = h('input', { type: 'radio', name: 'theme', value: t.id, class: 'sr-only', 'aria-label': t.name })
-      input.checked = t.id === (next === 'dark' ? s.darkTheme : s.lightTheme)
-      input.addEventListener('change', () => {
-        if (input.checked) void store.commit(next === 'dark' ? { darkTheme: t.id } : { lightTheme: t.id })
-      })
-      const face = h('span', { class: 'theme-dot-face', title: t.name })
-      const el = h('label', { class: 'theme-dot' }, input, face)
-      el.style.setProperty('--t-bg', t.bg)
-      el.style.setProperty('--t-text', t.text)
-      el.style.setProperty('--t-accent', t.accent)
-      wrap.appendChild(el)
-    }
-  }
-  store.subscribe(draw)
-  return { dots: wrap, name }
-}
-
-function accentDots(store: SettingsStore): HTMLElement {
-  const wrap = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Accent colour' })
-  const inputs: HTMLInputElement[] = []
-  const add = (value: string, name: string, color: string, className = '') => {
-    const input = h('input', { type: 'radio', name: 'accent', value, class: 'sr-only', 'aria-label': name })
-    input.addEventListener('change', () => { if (input.checked) void store.commit({ accent: value }) })
-    const el = h('label', { class: `swatch ${className}` }, input, h('span', { class: 'swatch-face', title: name }, icon('check')))
-    el.style.setProperty('--swatch', color)
-    inputs.push(input)
+  const radio = radios(store, (s) => s[key], (v) => ({ [key]: v }))
+  for (const t of themesFor(scheme)) {
+    const el = h('label', { class: 'theme-dot' }, radio(t.id, t.name), h('span', { class: 'theme-dot-face', title: t.name }))
+    el.style.setProperty('--t-bg', t.bg)
+    el.style.setProperty('--t-text', t.text)
+    el.style.setProperty('--t-accent', t.accent)
     wrap.appendChild(el)
-    return el
   }
-  const themeSwatch = add(ACCENT_THEME, 'Theme accent', '#888', 'swatch-theme')
-  for (const a of ACCENTS) add(a.id, a.name, a.color)
-  store.subscribe((s) => {
-    const scheme = resolveScheme(s, systemPrefersDark())
-    const theme = getTheme(scheme === 'dark' ? s.darkTheme : s.lightTheme, scheme)
-    themeSwatch.style.setProperty('--swatch', theme.accent)
-    themeSwatch.style.setProperty('--swatch-2', theme.bg)
-    inputs.forEach((i) => { i.checked = i.value === s.accent })
-  })
+  showWhen(wrap, store, (s) => resolveScheme(s, systemPrefersDark()) === scheme)
   return wrap
 }
 
 function sizeStepper(store: SettingsStore): HTMLElement {
-  const out = h('output', { 'aria-live': 'polite' })
+  const out = h('output')
   const down = h('button', { type: 'button', 'aria-label': 'Smaller text' }, icon('minus'))
   const up = h('button', { type: 'button', 'aria-label': 'Larger text' }, icon('plus'))
-  down.addEventListener('click', () => void store.commit({ fontSize: Math.max(FONT_SIZE_MIN, store.value.fontSize - 1) }))
-  up.addEventListener('click', () => void store.commit({ fontSize: Math.min(FONT_SIZE_MAX, store.value.fontSize + 1) }))
+  down.addEventListener('click', () => void store.commit({ fontSize: store.value.fontSize - 1 }))
+  up.addEventListener('click', () => void store.commit({ fontSize: store.value.fontSize + 1 }))
   store.subscribe((s) => {
     out.textContent = `${s.fontSize}px`
     down.disabled = s.fontSize <= FONT_SIZE_MIN
@@ -134,7 +93,6 @@ async function main() {
   })
   await store.load()
   store.subscribe((s) => themePage(s))
-  followSystem(() => store.value)
 
   const stateText = h('span', { class: 'pop-state' })
   const header = h('header', { class: 'pop-header' },
@@ -143,10 +101,11 @@ async function main() {
     toggle(store, { label: 'Dumbify on YouTube', get: (s) => s.enabled, set: (v) => ({ enabled: v }) }),
   )
 
+  const themeName = h('span', { class: 'pop-label-value' })
+  store.subscribe((s) => { themeName.textContent = activeTheme(s).name })
   const body = h('div', { class: 'pop-body' },
     h('div', { class: 'pop-row' }, label('palette', 'Appearance'), segmented(store, {
       label: 'Appearance',
-      compact: true,
       options: [
         { value: 'light', label: '', icon: 'sun', hint: 'Light' },
         { value: 'dark', label: '', icon: 'moon', hint: 'Dark' },
@@ -155,26 +114,21 @@ async function main() {
       get: (s) => s.mode,
       set: (v) => ({ mode: v }),
     })),
-    (() => {
-      const themes = themeDots(store)
-      return h('div', { class: 'pop-row stacked' }, label('sparkles', 'Theme', themes.name), themes.dots)
-    })(),
-    h('div', { class: 'pop-row stacked' }, label('drop', 'Accent'), accentDots(store)),
+    h('div', { class: 'pop-row stacked' }, label('sparkles', 'Theme', themeName), themeDots(store, 'light'), themeDots(store, 'dark')),
+    h('div', { class: 'pop-row stacked' }, label('drop', 'Accent'), accentPicker(store)),
     h('div', { class: 'pop-row' }, label('textSize', 'Text size'), sizeStepper(store)),
     h('div', { class: 'pop-row' }, label('type', 'Font'), segmented(store, {
       label: 'Font',
-      compact: true,
       options: [
         { value: 'sans', label: 'Sans' },
         { value: 'serif', label: 'Serif' },
         { value: 'mono', label: 'Mono' },
       ],
-      get: (s) => (s.font === 'sans' || s.font === 'serif' || s.font === 'mono' ? s.font : ('' as 'sans')),
+      get: (s) => s.font,
       set: (v) => ({ font: v }),
     })),
     h('div', { class: 'pop-row' }, label('layout', 'Layout'), segmented(store, {
       label: 'Layout',
-      compact: true,
       options: [
         { value: 'list', label: '', icon: 'list', hint: 'List' },
         { value: 'cards', label: '', icon: 'cards', hint: 'Cards' },

@@ -239,12 +239,6 @@ export function getFont(id: string): FontChoice {
   return FONTS.find((f) => f.id === id) ?? FONTS.find((f) => f.id === DEFAULT_FONT)!
 }
 
-/** The interface font: labels, navigation, buttons. Notion's own stack. */
-export const UI_FONT =
-  'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Inter Tight", Helvetica, Arial, sans-serif'
-
-export const MONO_FONT = '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-
 // ---- Built-in wallpapers ----
 
 export type PresetKind = 'gradient' | 'pattern' | 'animated'

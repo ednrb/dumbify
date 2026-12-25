@@ -6,7 +6,7 @@
 // poster for when animation is paused.
 
 import {
-  MAX_EDGE, classifyUpload, dimensionProblem, fitScale, mimeOfDataUrl, newUploadId,
+  MAX_EDGE, MIN_EDGE, blobToDataUrl, classifyUpload, fitScale, tooSmall,
   type StillInfo, type WallpaperRecord,
 } from '../core/wallpaper'
 import { analyzeUpload } from '../core/analyze'
@@ -15,33 +15,15 @@ export interface ProcessedUpload {
   record: WallpaperRecord
   /** Its thumbnail and colours, or null if they could not be made. */
   info: StillInfo | null
-  /** The image is too small to fill the window; it has been set up to tile instead. */
-  tiled: boolean
 }
 
 const POSTER_EDGE = 1600
 
-function readAsDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(new Error('Couldn’t read that file.'))
-    reader.onload = () => resolve(reader.result as string)
-    reader.readAsDataURL(blob)
-  })
-}
-
-async function decodeImage(blob: Blob): Promise<HTMLImageElement> {
-  const url = URL.createObjectURL(blob)
+async function decodeImage(blob: Blob): Promise<ImageBitmap> {
   try {
-    const img = new Image()
-    img.src = url
-    await img.decode()
-    return img
+    return await createImageBitmap(blob)
   } catch {
     throw new Error('That image couldn’t be opened. It may be damaged or in a format Chrome can’t show.')
-  } finally {
-    // decode() has the pixels; the URL can go.
-    setTimeout(() => URL.revokeObjectURL(url), 0)
   }
 }
 
@@ -57,87 +39,36 @@ function canvasFrom(source: CanvasImageSource, width: number, height: number, ma
   return canvas
 }
 
-function hasTransparency(canvas: HTMLCanvasElement): boolean {
-  const ctx = canvas.getContext('2d')!
-  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
-  for (let i = 3; i < data.length; i += 16) {
-    if (data[i] < 255) return true
-  }
-  return false
-}
-
-// WebP keeps alpha and is far smaller than PNG; where a browser can't encode it,
-// PNG for images with transparency (JPEG would turn it black) and JPEG for the rest.
 function encodeStill(canvas: HTMLCanvasElement, quality = 0.88): string {
-  const webp = canvas.toDataURL('image/webp', quality)
-  if (webp.startsWith('data:image/webp')) return webp
-  return hasTransparency(canvas) ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', quality)
+  return canvas.toDataURL('image/webp', quality)
 }
 
-function once(target: EventTarget, ok: string, fail: string, ms: number): Promise<void> {
+function once(target: EventTarget, ok: string, ms: number): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { cleanup(); reject(new Error('timeout')) }, ms)
-    const onOk = () => { cleanup(); resolve() }
-    const onFail = () => { cleanup(); reject(new Error(fail)) }
-    const cleanup = () => {
-      clearTimeout(timer)
-      target.removeEventListener(ok, onOk)
-      target.removeEventListener('error', onFail)
-    }
-    target.addEventListener(ok, onOk)
-    target.addEventListener('error', onFail)
+    setTimeout(reject, ms)
+    target.addEventListener(ok, () => resolve(), { once: true })
+    target.addEventListener('error', reject, { once: true })
   })
 }
 
-function baseRecord(file: File, fields: Partial<WallpaperRecord>): WallpaperRecord {
-  return {
-    id: newUploadId(),
-    name: file.name || 'Pasted image',
-    mime: '',
-    kind: 'image',
-    dataUrl: '',
-    posterUrl: '',
-    width: 0,
-    height: 0,
-    bytes: file.size,
-    addedAt: Date.now(),
-    ...fields,
+async function finish(
+  file: File,
+  fields: Pick<WallpaperRecord, 'kind' | 'mime' | 'dataUrl' | 'posterUrl' | 'width' | 'height'>,
+): Promise<ProcessedUpload> {
+  const record: WallpaperRecord = { id: `up-${crypto.randomUUID()}`, name: file.name || 'Pasted image', bytes: file.size, ...fields }
+  return { record, info: await analyzeUpload(record) }
+}
+
+async function processImage(file: File, blob: Blob, mime: string, animated: boolean): Promise<ProcessedUpload> {
+  // Decoding an animation hands back its first frame, which becomes the poster.
+  const img = await decodeImage(blob)
+  const { width, height } = img
+  if (animated) {
+    const posterUrl = encodeStill(canvasFrom(img, width, height, POSTER_EDGE), 0.84)
+    return finish(file, { kind: 'animated', mime, dataUrl: await blobToDataUrl(blob), posterUrl, width, height })
   }
-}
-
-async function processStill(file: File, blob: Blob): Promise<ProcessedUpload> {
-  const img = await decodeImage(blob)
-  const width = img.naturalWidth
-  const height = img.naturalHeight
-  const problem = dimensionProblem(width, height, true)
-  if (problem) throw new Error(problem)
-  const tiled = !!dimensionProblem(width, height, false)
   const canvas = canvasFrom(img, width, height, MAX_EDGE)
-  const dataUrl = encodeStill(canvas)
-  const record = baseRecord(file, {
-    kind: 'image', mime: mimeOfDataUrl(dataUrl), dataUrl, width: canvas.width, height: canvas.height,
-  })
-  return { record, info: await analyzeUpload(record), tiled }
-}
-
-async function processAnimated(file: File, blob: Blob, mime: string): Promise<ProcessedUpload> {
-  // Decoding hands back the first frame, which becomes the poster.
-  const img = await decodeImage(blob)
-  const width = img.naturalWidth
-  const height = img.naturalHeight
-  const problem = dimensionProblem(width, height, true)
-  if (problem) throw new Error(problem)
-  const tiled = !!dimensionProblem(width, height, false)
-  const poster = canvasFrom(img, width, height, POSTER_EDGE)
-  const record = baseRecord(file, {
-    kind: 'animated',
-    mime,
-    dataUrl: await readAsDataUrl(blob),
-    posterUrl: encodeStill(poster, 0.84),
-    width,
-    height,
-  })
-  return { record, info: await analyzeUpload(record), tiled }
+  return finish(file, { kind: 'image', mime: 'image/webp', dataUrl: encodeStill(canvas), posterUrl: '', width: canvas.width, height: canvas.height })
 }
 
 async function processVideo(file: File, blob: Blob, mime: string): Promise<ProcessedUpload> {
@@ -149,29 +80,21 @@ async function processVideo(file: File, blob: Blob, mime: string): Promise<Proce
   try {
     video.src = url
     try {
-      await once(video, 'loadeddata', 'error', 20000)
+      await once(video, 'loadeddata', 20000)
     } catch {
       throw new Error('Chrome couldn’t play that video. Try an MP4 (H.264) or WebM file.')
     }
     const width = video.videoWidth
     const height = video.videoHeight
+    if (!width || !height) throw new Error('Couldn’t read that file’s dimensions.')
     // Videos can't tile, so a small one is simply too small.
-    const problem = dimensionProblem(width, height, false)
-    if (problem) throw new Error(problem.replace(/ - or switch.*$/, '.'))
+    if (tooSmall(width, height)) throw new Error(`That’s only ${width}×${height}. Wallpapers need to be at least ${MIN_EDGE}×${MIN_EDGE} to fill the window.`)
     if (Number.isFinite(video.duration) && video.duration > 0.2) {
       video.currentTime = Math.min(0.1, video.duration / 2)
-      await once(video, 'seeked', 'error', 8000).catch(() => {})
+      await once(video, 'seeked', 8000).catch(() => {})
     }
-    const poster = canvasFrom(video, width, height, POSTER_EDGE)
-    const record = baseRecord(file, {
-      kind: 'video',
-      mime,
-      dataUrl: await readAsDataUrl(blob),
-      posterUrl: encodeStill(poster, 0.84),
-      width,
-      height,
-    })
-    return { record, info: await analyzeUpload(record), tiled: false }
+    const posterUrl = encodeStill(canvasFrom(video, width, height, POSTER_EDGE), 0.84)
+    return await finish(file, { kind: 'video', mime, dataUrl: await blobToDataUrl(blob), posterUrl, width, height })
   } finally {
     video.removeAttribute('src')
     video.load()
@@ -182,25 +105,15 @@ async function processVideo(file: File, blob: Blob, mime: string): Promise<Proce
 /** Reads a file into a wallpaper, or throws an Error whose message can be shown as-is. */
 export async function processUpload(file: File): Promise<ProcessedUpload> {
   const bytes = new Uint8Array(await file.arrayBuffer())
-  const kind = classifyUpload(bytes, file.type || '', file.size)
+  const kind = classifyUpload(bytes, file.type, file.size)
   if ('error' in kind) throw new Error(kind.error)
   const blob = new Blob([bytes], { type: kind.mime })
   if (kind.kind === 'video') return processVideo(file, blob, kind.mime)
-  if (kind.kind === 'animated') return processAnimated(file, blob, kind.mime)
-  return processStill(file, blob)
+  return processImage(file, blob, kind.mime, kind.kind === 'animated')
 }
 
-/** The first image or video in a drop or paste, if there is one. */
+/** The first image or video in a drop or paste - or whatever file there is, to say why it can't be used. */
 export function fileFromTransfer(data: DataTransfer | null): File | null {
-  if (!data) return null
-  for (const f of Array.from(data.files ?? [])) {
-    if (f.type.startsWith('image/') || f.type.startsWith('video/') || f.type === '') return f
-  }
-  for (const item of Array.from(data.items ?? [])) {
-    if (item.kind === 'file') {
-      const f = item.getAsFile()
-      if (f) return f
-    }
-  }
-  return null
+  const files = [...(data?.files ?? [])]
+  return files.find((f) => f.type === '' || /^(image|video)\//.test(f.type)) ?? files[0] ?? null
 }

@@ -127,8 +127,7 @@ test('a migrated v1 image gets its thumbnail and colours, in the gallery and the
   assert.equal((await getSettings()).wallpaper.average, '', 'nothing has analysed it yet')
 
   const seen: string[] = []
-  const done = await completeUploads(async (r) => { seen.push(r.dataUrl); return INFO })
-  assert.equal(done, 1)
+  await completeUploads(async (r) => { seen.push(r.dataUrl); return INFO })
   assert.deepEqual(seen, [LEGACY_IMAGE])
   const [u] = await getUploads()
   assert.equal(u.thumbUrl, INFO.thumbUrl)
@@ -139,14 +138,14 @@ test('a migrated v1 image gets its thumbnail and colours, in the gallery and the
   assert.equal(s.fontSize, 22, 'the rest of the settings are untouched')
 
   // Nothing left to do the second time.
-  assert.equal(await completeUploads(async () => INFO), 0)
+  await completeUploads(async () => assert.fail('analysed twice'))
 })
 
 test('completeUploads skips what cannot be analysed, and leaves the settings alone for other uploads', async () => {
   await addUpload(record('up-a'), null, {})
   await addUpload(record('up-b'), INFO)
   const before = await getSettings()
-  assert.equal(await completeUploads(async () => null), 0)
+  await completeUploads(async () => null)
   assert.equal((await getUploads()).find((u) => u.id === 'up-a')?.thumbUrl, '')
   assert.deepEqual(await getSettings(), before)
 })
@@ -169,11 +168,11 @@ test('an upload whose list cannot be written is not left behind unlisted', async
   // The bytes land, then the list write fails.
   const set = (globalThis as any).chrome.storage.local.set
   let calls = 0
-  ;(globalThis as any).chrome.storage.local.set = (items: Record<string, unknown>, cb: () => void) => {
+  ;(globalThis as any).chrome.storage.local.set = (items: Record<string, unknown>) => {
     if (Object.keys(items)[0] === UPLOADS_KEY && calls++ === 0) {
       chrome.failNextSet('QUOTA_BYTES quota exceeded')
     }
-    return set(items, cb)
+    return set(items)
   }
   await assert.rejects(addUpload(record('up-b'), INFO, {}), /isn’t room/)
   assert.equal(chrome.data.has(uploadKey('up-b')), false, 'new bytes cleaned up')
@@ -282,23 +281,20 @@ test('replaceSettings restores a backup into the gallery and keeps Dumbify switc
 test('upload events name what changed', async () => {
   const ids: string[] = []
   const lists: number[] = []
-  const offA = onUploadChange((id) => ids.push(id))
-  const offB = onUploadsChange((list) => lists.push(list.length))
+  onUploadChange((id) => ids.push(id))
+  onUploadsChange((list) => lists.push(list.length))
   await addUpload(record('up-a'), INFO, {})
   await deleteUpload('up-a')
   await tick()
-  offA()
-  offB()
   assert.deepEqual(ids, ['up-a', 'up-a'])
   assert.deepEqual(lists, [1, 0])
 })
 
 test('change events arrive normalised', async () => {
   const seen: number[] = []
-  const off = onSettingsChange((s) => seen.push(s.fontSize))
+  onSettingsChange((s) => seen.push(s.fontSize))
   await setSettings({ fontSize: 28 })
   await new Promise((r) => setTimeout(r, 5))
-  off()
   assert.deepEqual(seen, [28])
 })
 

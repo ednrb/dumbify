@@ -5,8 +5,11 @@
 // screen readers and form semantics all work without being rebuilt by hand.
 
 import type { DumbifySettings } from '../core/settings'
+import { ACCENTS, ACCENT_THEME, ACCENT_WALLPAPER } from '../core/themes'
+import { activeTheme, wallpaperShowing } from '../core/appearance'
+import { isHex } from '../core/color'
 import type { SettingsStore } from './store'
-import { h } from './dom'
+import { h, setSwitch, switchButton } from './dom'
 import { icon, type IconName } from './icons'
 
 type S = DumbifySettings
@@ -22,57 +25,53 @@ export interface Option<T extends string> {
   hint?: string
 }
 
-/** A settings row: what it is on the left, the control on the right. */
-export function row(title: string, desc: string, control: HTMLElement | null, opts: { id?: string; stacked?: boolean } = {}): HTMLElement {
-  const titleId = opts.id ?? nextId('row')
-  const text = h('div', { class: 'row-text' },
-    h('div', { class: 'row-title', id: titleId, text: title }),
-    desc ? h('div', { class: 'row-desc', text: desc }) : null,
-  )
-  const el = h('div', { class: opts.stacked ? 'row row-stacked' : 'row' }, text)
-  if (control) {
-    if (!control.hasAttribute('aria-label') && !control.hasAttribute('aria-labelledby')) {
-      control.setAttribute('aria-labelledby', titleId)
-    }
-    el.appendChild(h('div', { class: 'row-control' }, control))
+/** Makes radio inputs that commit what is picked and follow the store. */
+export function radios<T extends string>(store: SettingsStore, get: (s: S) => T, set: (v: T) => Patch) {
+  const name = nextId('radio')
+  const inputs: HTMLInputElement[] = []
+  store.subscribe((s) => inputs.forEach((i) => { i.checked = i.value === get(s) }))
+  return (value: T, label?: string) => {
+    const input = h('input', { type: 'radio', name, value, class: 'sr-only', 'aria-label': label })
+    input.checked = value === get(store.value)
+    input.addEventListener('change', () => void store.commit(set(value)))
+    inputs.push(input)
+    return input
   }
-  return el
+}
+
+/** A settings row: what it is on the left, the control on the right. */
+export function row(title: string, desc: string, control: HTMLElement | null): HTMLElement {
+  return h('div', { class: control ? 'row' : 'row row-stacked' },
+    h('div', { class: 'row-text' },
+      h('div', { class: 'row-title', text: title }),
+      desc ? h('div', { class: 'row-desc', text: desc }) : null,
+    ),
+    control ? h('div', { class: 'row-control' }, control) : null,
+  )
 }
 
 /** Hides an element whenever `when` is false. */
-export function showWhen(el: HTMLElement, store: SettingsStore, when: (s: S) => boolean) {
+export function showWhen(el: HTMLElement, store: SettingsStore, when: (s: S) => boolean): HTMLElement {
   store.subscribe((s) => { el.hidden = !when(s) })
+  return el
 }
 
 export function segmented<T extends string>(
   store: SettingsStore,
-  opts: { label: string; options: Option<T>[]; get: (s: S) => T; set: (v: T) => Patch; compact?: boolean },
+  opts: { label: string; options: Option<T>[]; get: (s: S) => T; set: (v: T) => Patch },
 ): HTMLElement {
-  const name = nextId('seg')
-  const group = h('div', { class: opts.compact ? 'seg seg-compact' : 'seg', role: 'radiogroup', 'aria-label': opts.label })
-  const inputs = opts.options.map((o) => {
-    const input = h('input', { type: 'radio', name, value: o.value, class: 'sr-only' })
-    input.addEventListener('change', () => { if (input.checked) void store.commit(opts.set(o.value)) })
+  const radio = radios(store, opts.get, opts.set)
+  const group = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': opts.label })
+  for (const o of opts.options) {
     const face = h('span', { class: 'seg-face' }, o.icon ? icon(o.icon) : null, o.label ? h('span', { class: 'seg-label', text: o.label }) : null)
-    group.appendChild(h('label', { class: 'seg-opt', title: o.hint ?? o.label }, input, face))
-    return input
-  })
-  store.subscribe((s) => {
-    const v = opts.get(s)
-    inputs.forEach((input) => { input.checked = input.value === v })
-  })
+    group.appendChild(h('label', { class: 'seg-opt', title: o.hint ?? o.label }, radio(o.value), face))
+  }
   return group
 }
 
 export function toggle(store: SettingsStore, opts: { label: string; get: (s: S) => boolean; set: (v: boolean) => Patch }): HTMLButtonElement {
-  const btn = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-label': opts.label, 'aria-checked': 'false' },
-    h('span', { class: 'switch-knob' }))
-  btn.addEventListener('click', () => {
-    const next = btn.getAttribute('aria-checked') !== 'true'
-    btn.setAttribute('aria-checked', String(next))
-    void store.commit(opts.set(next))
-  })
-  store.subscribe((s) => btn.setAttribute('aria-checked', String(opts.get(s))))
+  const btn = switchButton(opts.label, false, (on) => void store.commit(opts.set(on)), 'switch')
+  store.subscribe((s) => setSwitch(btn, opts.get(s)))
   return btn
 }
 
@@ -86,7 +85,6 @@ export function slider(
     get: (s: S) => number
     set: (v: number) => Patch
     format: (v: number) => string
-    disabled?: (s: S) => boolean
   },
 ): HTMLElement {
   const input = h('input', {
@@ -104,12 +102,14 @@ export function slider(
     paintFill()
     store.preview(opts.set(v))
   })
-  input.addEventListener('change', () => void store.commit(opts.set(Number(input.value))))
+  const save = () => void store.commit(opts.set(Number(input.value)))
+  input.addEventListener('change', save)
+  // A drag that ends where it began fires no change event, but the drag is over.
+  input.addEventListener('pointerup', save)
   store.subscribe((s) => {
     const v = opts.get(s)
-    if (document.activeElement !== input || Number(input.value) !== v) input.value = String(v)
+    input.value = String(v)
     out.textContent = opts.format(v)
-    input.disabled = opts.disabled?.(s) ?? false
     paintFill()
   })
   return h('div', { class: 'range-wrap' }, input, out)
@@ -153,26 +153,19 @@ export function cardGroup<T extends string>(
     set: (v: T) => Patch
   },
 ): HTMLElement {
-  const name = nextId('cards')
+  const radio = radios(store, opts.get, opts.set)
   const group = h('div', { class: `card-group ${opts.className}`, role: 'radiogroup', 'aria-label': opts.label })
-  const inputs = opts.items.map((item) => {
-    const input = h('input', { type: 'radio', name, value: item.value, class: 'sr-only' })
-    input.addEventListener('change', () => { if (input.checked) void store.commit(opts.set(item.value)) })
+  for (const item of opts.items) {
     group.appendChild(h('label', { class: 'pick-card', title: item.title ?? item.label },
-      input,
+      radio(item.value),
       item.art,
       h('span', { class: 'pick-card-label' },
         h('span', { class: 'pick-card-name', text: item.label }),
         item.sub ? h('span', { class: 'pick-card-sub', text: item.sub }) : null,
-        h('span', { class: 'pick-card-check', 'aria-hidden': 'true' }, icon('check')),
+        h('span', { class: 'pick-card-check' }, icon('check')),
       ),
     ))
-    return input
-  })
-  store.subscribe((s) => {
-    const v = opts.get(s)
-    inputs.forEach((input) => { input.checked = input.value === v })
-  })
+  }
   return group
 }
 
@@ -188,4 +181,48 @@ export function checkboxChips(
     store.subscribe((s) => { input.checked = item.get(s) })
   }
   return group
+}
+
+/** Accent swatches. `full` adds "from wallpaper" and a custom colour. */
+export function accentPicker(store: SettingsStore, full = false): HTMLElement {
+  const wrap = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Accent colour' })
+  const radio = radios(store, (s) => s.accent, (v) => ({ accent: v }))
+  const add = (value: string, label: string, color = '', className = '') => {
+    const input = radio(value, label)
+    const el = h('label', { class: `swatch ${className}` }, input, h('span', { class: 'swatch-face', title: label }, icon('check')))
+    el.style.setProperty('--swatch', color)
+    wrap.appendChild(el)
+    return { el, input }
+  }
+
+  const theme = add(ACCENT_THEME, 'Theme accent', '', 'swatch-theme')
+  store.subscribe((s) => {
+    const t = activeTheme(s)
+    theme.el.style.setProperty('--swatch', t.accent)
+    theme.el.style.setProperty('--swatch-2', t.bg)
+  })
+  const wall = full ? add(ACCENT_WALLPAPER, 'From wallpaper', '', '') : null
+  for (const a of ACCENTS) add(a.id, a.name, a.color)
+  if (!wall) return wrap
+
+  // Custom: the swatch *is* the system colour picker.
+  const picker = h('input', { type: 'color', class: 'color-input', 'aria-label': 'Custom accent colour' })
+  const custom = h('label', { class: 'swatch swatch-custom', title: 'Custom colour' }, h('span', { class: 'swatch-face' }, icon('check')), picker)
+  picker.addEventListener('input', () => store.preview({ accent: picker.value }))
+  picker.addEventListener('change', () => void store.commit({ accent: picker.value }))
+  wrap.appendChild(custom)
+
+  store.subscribe((s) => {
+    const hasWall = wallpaperShowing(s) && isHex(s.wallpaper.vibrant)
+    wall.input.disabled = !hasWall
+    wall.el.title = hasWall ? 'From wallpaper' : 'From wallpaper - add a wallpaper first'
+    wall.el.style.setProperty('--swatch', hasWall ? s.wallpaper.vibrant : 'transparent')
+    const isCustom = isHex(s.accent)
+    custom.classList.toggle('is-set', isCustom)
+    if (isCustom) {
+      custom.style.setProperty('--swatch', s.accent)
+      picker.value = s.accent
+    }
+  })
+  return wrap
 }

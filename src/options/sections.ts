@@ -1,18 +1,18 @@
 import {
-  ACCENTS, ACCENT_THEME, ACCENT_WALLPAPER, FONTS, THEMES, accentPreset, getFont, getPreset, getTheme,
+  FONTS, THEMES, getFont, getPreset, getTheme,
   themesFor, type Theme,
 } from '../core/themes'
-import { resolveScheme, systemPrefersDark, textColorWarning, wallpaperShowing } from '../core/appearance'
+import { resolveAccent, resolveScheme, systemPrefersDark, textColorWarning, wallpaperShowing } from '../core/appearance'
 import { LOOKS, lookPatch, matchesLook, type Look } from '../core/looks'
-import { FONT_SIZE_MAX, FONT_SIZE_MIN, type DumbifySettings } from '../core/settings'
+import { DEFAULT_SETTINGS, FONT_SIZE_MAX, FONT_SIZE_MIN, type DumbifySettings } from '../core/settings'
 import { getWallpaper, replaceSettings, resetSettings } from '../core/storage'
 import { backupFileName, parseBackup, serializeBackup } from '../core/backup'
-import { isHex, rgba } from '../core/color'
+import { rgba } from '../core/color'
 import type { SettingsStore } from '../ui/store'
 import { h } from '../ui/dom'
 import { icon } from '../ui/icons'
-import { cardGroup, checkboxChips, colorChoice, row, segmented, slider, toggle } from '../ui/controls'
-import { shortcutLabel } from '../ui/routes'
+import { cardGroup, checkboxChips, colorChoice, accentPicker, radios, row, segmented, slider, toggle } from '../ui/controls'
+import { MAC, shortcutLabel } from '../ui/routes'
 import { RATE_URL } from '../ui/rate'
 import { confirmDialog, groupTitle, section, toast } from './feedback'
 
@@ -60,68 +60,18 @@ function schemeNote(store: SettingsStore, scheme: 'light' | 'dark'): HTMLElement
   return note
 }
 
-function accentPicker(store: SettingsStore): HTMLElement {
-  const wrap = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Accent colour' })
-  const name = 'accent'
-  const radios: { input: HTMLInputElement; value: string }[] = []
-
-  const radio = (value: string, label: string, className: string, color?: string) => {
-    const input = h('input', { type: 'radio', name, value, class: 'sr-only', 'aria-label': label })
-    input.addEventListener('change', () => { if (input.checked) void store.commit({ accent: value }) })
-    const face = h('span', { class: 'swatch-face', title: label }, icon('check'))
-    const el = h('label', { class: `swatch ${className}` }, input, face)
-    if (color) el.style.setProperty('--swatch', color)
-    radios.push({ input, value })
-    wrap.appendChild(el)
-    return el
-  }
-
-  const themeSwatch = radio(ACCENT_THEME, 'Theme accent', 'swatch-theme')
-  const wallSwatch = radio(ACCENT_WALLPAPER, 'From wallpaper', 'swatch-wall')
-  for (const a of ACCENTS) radio(a.id, a.name, '', a.color)
-
-  // Custom: the swatch *is* the system colour picker.
-  const picker = h('input', { type: 'color', 'aria-label': 'Custom accent colour' })
-  const custom = h('label', { class: 'swatch swatch-custom', title: 'Custom colour' }, h('span', { class: 'swatch-face' }, icon('check')), picker)
-  picker.addEventListener('input', () => store.preview({ accent: picker.value }))
-  picker.addEventListener('change', () => void store.commit({ accent: picker.value }))
-  wrap.appendChild(custom)
-
-  store.subscribe((s) => {
-    const scheme = resolveScheme(s, systemPrefersDark())
-    const theme = getTheme(scheme === 'dark' ? s.darkTheme : s.lightTheme, scheme)
-    themeSwatch.style.setProperty('--swatch', theme.accent)
-    themeSwatch.style.setProperty('--swatch-2', theme.bg)
-    const wallInput = wallSwatch.querySelector('input')!
-    const hasWall = wallpaperShowing(s) && isHex(s.wallpaper.vibrant)
-    wallInput.disabled = !hasWall
-    wallSwatch.title = hasWall ? 'From wallpaper' : 'From wallpaper - add a wallpaper first'
-    wallSwatch.style.setProperty('--swatch', hasWall ? s.wallpaper.vibrant : 'transparent')
-    for (const r of radios) r.input.checked = r.value === s.accent
-    const isCustom = isHex(s.accent)
-    custom.classList.toggle('is-set', isCustom)
-    if (isCustom) {
-      custom.style.setProperty('--swatch', s.accent)
-      picker.value = s.accent
-    }
-  })
-  return wrap
-}
-
 /** A look, drawn small: its wallpaper, its page, its type and its layout. */
 function lookArt(look: Look): HTMLElement {
   const theme = getTheme(look.mode === 'dark' ? look.darkTheme : look.lightTheme, look.mode)
-  const p = look.patch
-  const preset = p.wallpaper?.source === 'preset' ? getPreset(p.wallpaper.presetId) : undefined
-  const placement = preset ? (p.wallpaperPlacement ?? 'window') : 'none'
-  const accent = p.accent === ACCENT_WALLPAPER ? (preset?.vibrant ?? theme.accent)
-    : accentPreset(p.accent ?? '')?.color ?? theme.accent
-  const font = getFont(p.font ?? 'sans')
+  const s: S = { ...DEFAULT_SETTINGS, ...look.patch }
+  const preset = getPreset(s.wallpaper.presetId)
+  const placement = wallpaperShowing(s) ? s.wallpaperPlacement : 'none'
+  const font = getFont(s.font)
 
   const line = (cls = '') => h('i', { class: `lk-line ${cls}` })
-  const rows = p.layout === 'cards'
+  const rows = s.layout === 'cards'
     ? h('span', { class: 'lk-cards' }, h('i'), h('i'), h('i'))
-    : h('span', { class: `lk-rows${p.layout === 'table' ? ' is-table' : ''}` }, line(), line(), line())
+    : h('span', { class: `lk-rows${s.layout === 'table' ? ' is-table' : ''}` }, line(), line(), line())
   const aa = h('span', { class: 'lk-aa', text: 'Aa' })
   aa.style.fontFamily = font.stack
   aa.style.fontWeight = String(font.titleWeight)
@@ -131,10 +81,8 @@ function lookArt(look: Look): HTMLElement {
     h('span', { class: 'lk-page' }, aa, line('lk-accent'), rows),
   )
   const vars: Record<string, string> = {
-    '--t-bg': theme.bg, '--t-text': theme.text, '--t-accent': accent,
-    '--t-panel': rgba(theme.bg, p.surfaceOpacity ?? 0.85),
-    // Pattern wallpapers draw in the page's own colours.
-    '--df-wall-base': theme.bg, '--df-pattern': rgba(theme.text, theme.scheme === 'dark' ? 0.16 : 0.13),
+    '--t-bg': theme.bg, '--t-text': theme.text, '--t-accent': resolveAccent(s, theme),
+    '--t-panel': rgba(theme.bg, s.surfaceOpacity),
   }
   if (preset) {
     vars['--t-wall'] = preset.css
@@ -162,8 +110,7 @@ function looksGallery(store: SettingsStore): HTMLElement {
       const patch = lookPatch(look, before)
       if (!(await store.commit(patch))) return
       // Undo puts back just what the look changed.
-      const undo: Partial<S> = {}
-      for (const key of Object.keys(patch) as (keyof S)[]) (undo as Record<string, unknown>)[key] = before[key]
+      const undo = Object.fromEntries(Object.keys(patch).map((key) => [key, before[key as keyof S]]))
       toast(`${look.name} applied`, 'ok', { label: 'Undo', run: () => void store.commit(undo) })
     })
     grid.appendChild(btn)
@@ -195,8 +142,8 @@ export function appearanceSection(store: SettingsStore): HTMLElement {
     groupTitle('Dark theme', schemeNote(store, 'dark')),
     themePicker(store, 'dark'),
     groupTitle('Details'),
-    row('Accent colour', 'Links, highlights, switches and the Dumbify mark.', null, { stacked: true }),
-    accentPicker(store),
+    row('Accent colour', 'Links, highlights, switches and the Dumbify mark.', null),
+    accentPicker(store, true),
     row('Corners', 'How rounded buttons, cards and panels are.', segmented(store, {
       label: 'Corners',
       options: [
@@ -224,17 +171,13 @@ export function appearanceSection(store: SettingsStore): HTMLElement {
 
 function fontList(store: SettingsStore): HTMLElement {
   const list = h('div', { class: 'font-list', role: 'radiogroup', 'aria-label': 'More fonts' })
-  const inputs: HTMLInputElement[] = []
+  const radio = radios(store, (s) => s.font, (v) => ({ font: v }))
   for (const f of FONTS.filter((x) => !x.featured)) {
-    const input = h('input', { type: 'radio', name: 'font', value: f.id, class: 'sr-only' })
-    input.addEventListener('change', () => { if (input.checked) void store.commit({ font: f.id }) })
     const nameEl = h('span', { class: 'font-option-name', text: f.name })
     nameEl.style.fontFamily = f.stack
-    list.appendChild(h('label', { class: 'font-option' }, input,
+    list.appendChild(h('label', { class: 'font-option' }, radio(f.id),
       h('span', { class: 'font-option-face' }, nameEl, h('span', { class: 'font-option-note', text: f.note }))))
-    inputs.push(input)
   }
-  store.subscribe((s) => inputs.forEach((i) => { i.checked = i.value === s.font }))
   return list
 }
 
@@ -299,7 +242,7 @@ export function typographySection(store: SettingsStore): HTMLElement {
 
 function layoutArt(kind: 'list' | 'cards' | 'table'): HTMLElement {
   const art = h('span', { class: `art layout-art la-${kind}`, 'aria-hidden': 'true' })
-  const n = kind === 'cards' ? 6 : kind === 'table' ? 6 : 3
+  const n = kind === 'list' ? 3 : 6
   for (let i = 0; i < n; i++) {
     art.appendChild(h('i'))
     if (kind === 'list') art.appendChild(h('b'))
@@ -397,9 +340,8 @@ function keys(...parts: string[]): HTMLElement {
 }
 
 export function shortcutsSection(): HTMLElement {
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-  const mod = mac ? '⌘' : 'Ctrl'
-  const shift = mac ? '⇧' : 'Shift'
+  const mod = MAC ? '⌘' : 'Ctrl'
+  const shift = MAC ? '⇧' : 'Shift'
   return section('shortcuts', 'keyboard', 'Shortcuts', 'Get around without the mouse.',
     row('Search', '', keys(mod, 'K')),
     row('Show or hide the sidebar', '', keys(mod, '\\')),
@@ -477,7 +419,7 @@ export function backupSection(store: SettingsStore): HTMLElement {
 // ---- About ----
 
 export function aboutSection(): HTMLElement {
-  const version = chrome.runtime.getManifest?.().version ?? ''
+  const version = chrome.runtime.getManifest().version
   const link = (href: string, iconName: 'star' | 'code' | 'shield', text: string) =>
     h('a', { class: 'btn', href, target: '_blank', rel: 'noopener noreferrer' }, icon(iconName), text)
   const credits = [...new Set(THEMES.map((t) => t.credit).filter(Boolean))].join(', ')

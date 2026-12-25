@@ -9,8 +9,8 @@ import { getSettings, getWallpaper } from '../core/storage'
 import { normalizeSettings, type DumbifySettings } from '../core/settings'
 import { WallpaperLayer } from '../ui/wallpaper-layer'
 import { h, avatar, switchButton } from '../ui/dom'
-import { UI_LOCALE, shortcutLabel } from '../ui/routes'
-import { brandMark, icon, type IconName } from '../ui/icons'
+import { NAV_LIBRARY, NAV_MAIN, ROUTE_ICONS, ROUTE_NAMES, UI_LOCALE, shortcutLabel, type NavItem } from '../ui/routes'
+import { brandMark, icon } from '../ui/icons'
 
 interface Sample {
   title: string
@@ -44,9 +44,10 @@ const COMMENTS = [
 
 const noop = (e: Event) => e.preventDefault()
 
-function navLink(iconName: IconName, label: string, active = false): HTMLElement {
-  return h('a', { class: active ? 'df-nav-link df-active' : 'df-nav-link', href: '#', title: label },
-    icon(iconName), h('span', { class: 'df-nav-label', text: label }))
+function navLink({ route }: NavItem): HTMLElement {
+  const label = ROUTE_NAMES[route]
+  return h('a', { class: route === 'home' ? 'df-nav-link df-active' : 'df-nav-link', href: '#', title: label },
+    icon(ROUTE_ICONS[route]), h('span', { class: 'df-nav-label', text: label }))
 }
 
 function sidebar(): HTMLElement {
@@ -60,15 +61,11 @@ function sidebar(): HTMLElement {
     ),
     h('nav', { class: 'df-nav' },
       h('button', { class: 'df-nav-link', type: 'button' }, icon('search'), h('span', { class: 'df-nav-label', text: 'Search' }), h('span', { class: 'df-kbd', text: shortcutLabel('K') })),
-      navLink('home', 'Home', true),
-      navLink('subscriptions', 'Subscriptions'),
+      ...NAV_MAIN.map(navLink),
     ),
     h('nav', { class: 'df-nav' },
       h('div', { class: 'df-nav-heading', text: 'Library' }),
-      navLink('history', 'History'),
-      navLink('clock', 'Watch later'),
-      navLink('thumb', 'Liked videos'),
-      navLink('playlists', 'Playlists'),
+      ...NAV_LIBRARY.map(navLink),
     ),
     h('div', { class: 'df-sidebar-foot' },
       dark,
@@ -91,10 +88,9 @@ function topbar(page: 'feed' | 'watch', v: Sample): HTMLElement {
 }
 
 function row(v: Sample): HTMLElement {
-  const title = h('span', { class: 'df-item-title', text: v.title })
   return h('a', { class: 'df-item-row', href: '#' },
     h('span', { class: 'df-item-number' }),
-    h('span', { class: 'df-item-body' }, title,
+    h('span', { class: 'df-item-body' }, h('span', { class: 'df-item-title', text: v.title }),
       h('span', { class: 'df-item-meta' },
         h('span', { class: 'df-item-channel df-item-channel-link', text: v.channel }),
         h('span', { class: 'df-item-views', text: v.views }),

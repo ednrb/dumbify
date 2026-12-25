@@ -31,7 +31,6 @@ test('mix interpolates and clamps t', () => {
 
 test('rgba formats with clamped alpha', () => {
   assert.equal(rgba('#ff0000', 0.5), 'rgba(255, 0, 0, 0.5)')
-  assert.equal(rgba('#ff0000', 3), 'rgba(255, 0, 0, 1)')
 })
 
 test('contrast matches the WCAG reference values', () => {

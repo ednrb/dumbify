@@ -19,7 +19,6 @@ export const ROUTE_NAMES: Record<Route, string> = {
   playlists: 'Playlists',
   playlist: 'Playlist',
   channel: 'Channel',
-  shorts: 'Shorts',
   unknown: 'Not found',
 }
 
@@ -34,7 +33,6 @@ export const ROUTE_ICONS: Record<Route, IconName> = {
   playlists: 'playlists',
   playlist: 'playlists',
   channel: 'user',
-  shorts: 'play',
   unknown: 'info',
 }
 
@@ -55,10 +53,11 @@ export const NAV_LIBRARY: NavItem[] = [
   { route: 'playlists', path: '/feed/playlists' },
 ]
 
+export const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+
 /** "⌘K" on a Mac, "Ctrl K" elsewhere. */
 export function shortcutLabel(key: string, shift = false): string {
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-  if (mac) return `${shift ? '⇧' : ''}⌘${key}`
+  if (MAC) return `${shift ? '⇧' : ''}⌘${key}`
   return `Ctrl ${shift ? 'Shift ' : ''}${key}`
 }
 

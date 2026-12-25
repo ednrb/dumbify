@@ -41,12 +41,10 @@ if (canvas) {
     // Fit the hands across the canvas, the fingertips meeting just above the demo window.
     const small = new OffscreenCanvas(cols, rows)
     const sctx = small.getContext('2d', { willReadFrequently: true })
-    const scale = cols / photo.width
-    const dw = photo.width * scale
-    const dh = photo.height * scale
+    const dh = photo.height * cols / photo.width
     sctx.fillStyle = '#fff'
     sctx.fillRect(0, 0, cols, rows)
-    sctx.drawImage(photo, 0, rows * 0.24 - dh * 0.52, dw, dh)
+    sctx.drawImage(photo, 0, rows * 0.24 - dh * 0.52, cols, dh)
     const px = sctx.getImageData(0, 0, cols, rows).data
 
     tone = new Float32Array(cols * rows)

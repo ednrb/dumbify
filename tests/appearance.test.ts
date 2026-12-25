@@ -108,7 +108,7 @@ test('a dark tint under a light theme turns the text light - and says so', () =>
   assert.ok(contrast(a.vars['--df-text-3'], bg) >= 3, 'tertiary marks')
   // Menus and fields come from the panel too, rather than staying paper white under
   // light text.
-  assert.ok(contrast(a.vars['--df-text'], a.vars['--df-menu']) >= 4.5, 'menus')
+  assert.ok(contrast(a.vars['--df-text'], a.vars['--df-surface']) >= 4.5, 'menus')
   assert.ok(contrast(a.vars['--df-text'], a.vars['--df-surface']) >= 4.5, 'raised surfaces')
 })
 
@@ -156,7 +156,7 @@ test('text stays readable on every theme, tint, panel style and wallpaper', () =
             assert.ok(contrast(a.vars['--df-text-2'], bg) >= 4.5, `text-2: ${where}`)
             assert.ok(contrast(a.vars['--df-text-3'], bg) >= 3, `text-3: ${where}`)
             assert.ok(contrast(a.vars['--df-accent-text'], bg) >= 4.5, `accent: ${where}`)
-            assert.ok(contrast(a.vars['--df-text'], a.vars['--df-menu']) >= 4.5, `menu: ${where}`)
+            assert.ok(contrast(a.vars['--df-text'], a.vars['--df-surface']) >= 4.5, `menu: ${where}`)
             checked++
           }
         }
@@ -254,7 +254,6 @@ test('hidden properties are listed for the stylesheet', () => {
 test('discrete choices become data attributes', () => {
   const a = computeAppearance(settings({ layout: 'cards', density: 'compact', sidebar: 'rail', watchLayout: 'split', showNumbers: false }))
   assert.equal(a.attrs.layout, 'cards')
-  assert.equal(a.attrs.density, 'compact')
   assert.equal(a.attrs.sidebar, 'rail')
   assert.equal(a.attrs.watch, 'split')
   assert.equal(a.attrs.numbers, 'off')

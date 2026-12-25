@@ -6,16 +6,15 @@
 // popup all go through here, which is what keeps the four looking like one product.
 
 import {
-  ACCENT_THEME, ACCENT_WALLPAPER, MONO_FONT, UI_FONT, accentPreset, getFont, getPreset,
-  getTheme, type Scheme, type Theme,
+  ACCENT_THEME, ACCENT_WALLPAPER, accentPreset, getFont, getTheme,
+  type Scheme, type Theme,
 } from './themes.ts'
-import { contrast, ensureContrast, isDark, isHex, luminance, mix, readableOn, rgba } from './color.ts'
+import { contrast, ensureContrast, isDark, luminance, mix, readableOn, rgba } from './color.ts'
 import type { DumbifySettings } from './settings.ts'
 
 export interface Appearance {
   scheme: Scheme
   theme: Theme
-  accent: string
   /** Custom properties, keyed with their leading dashes. */
   vars: Record<string, string>
   /** data- attributes, keyed without the "data-" prefix. */
@@ -32,13 +31,9 @@ export interface Appearance {
 }
 
 export interface PanelLegibility {
-  /** The panel as it looks over the wallpaper: its colour, its opacity and the fade. */
-  tone: string
   ink: string
   /** The theme's (or the reader's own) text colour couldn't be read on the tone. */
   inkChanged: boolean
-  /** Contrast of the ink on the tone. */
-  ratio: number
 }
 
 export interface AppearanceOptions {
@@ -62,22 +57,6 @@ export function legibleInk(text: string, bg: string): string {
 }
 
 /**
- * `c`, moved toward `ink` just far enough to read on `bg`. The ink itself always does,
- * so this always succeeds - and secondary text stays the same hue family as the body.
- */
-function towardInk(c: string, ink: string, bg: string, min: number): string {
-  if (contrast(c, bg) >= min) return c
-  let lo = 0
-  let hi = 1
-  for (let i = 0; i < 12; i++) {
-    const mid = (lo + hi) / 2
-    if (contrast(mix(c, ink, mid), bg) >= min) hi = mid
-    else lo = mid
-  }
-  return mix(c, ink, hi)
-}
-
-/**
  * A raised surface - menu, card, field - on a panel of `tone`. Light pages raise toward
  * white, which only helps dark ink; dark pages raise toward the ink, only as far as the
  * ink still reads on the result.
@@ -96,13 +75,14 @@ export function resolveScheme(s: DumbifySettings, systemDark: boolean): Scheme {
   return s.mode
 }
 
+/** The theme in use right now: the light or the dark one. */
+export function activeTheme(s: DumbifySettings, systemDark = systemPrefersDark()): Theme {
+  return resolveScheme(s, systemDark) === 'dark' ? getTheme(s.darkTheme, 'dark') : getTheme(s.lightTheme, 'light')
+}
+
 /** True when there is a wallpaper to show and it is switched on. */
 export function wallpaperShowing(s: DumbifySettings): boolean {
-  if (!s.wallpaperEnabled) return false
-  const w = s.wallpaper
-  if (w.source === 'preset') return !!getPreset(w.presetId)
-  if (w.source === 'upload') return !!w.uploadId
-  return false
+  return s.wallpaperEnabled && s.wallpaper.source !== 'none'
 }
 
 /** True for anything that moves: GIFs, animated WebP/PNG, video and the live presets. */
@@ -115,11 +95,9 @@ export function resolveAccent(s: DumbifySettings, theme: Theme): string {
   const a = s.accent
   if (a === ACCENT_THEME) return theme.accent
   if (a === ACCENT_WALLPAPER) {
-    return wallpaperShowing(s) && isHex(s.wallpaper.vibrant) ? s.wallpaper.vibrant : theme.accent
+    return (wallpaperShowing(s) && s.wallpaper.vibrant) || theme.accent
   }
-  const preset = accentPreset(a)
-  if (preset) return preset.color
-  return isHex(a) ? a : theme.accent
+  return accentPreset(a)?.color ?? a
 }
 
 const RADII: Record<DumbifySettings['corners'], [number, number, number]> = {
@@ -159,8 +137,8 @@ export function uiFontSize(readingSize: number): number {
 }
 
 export function computeAppearance(s: DumbifySettings, systemDark = false, opts: AppearanceOptions = {}): Appearance {
-  const scheme = resolveScheme(s, systemDark)
-  const theme = getTheme(scheme === 'dark' ? s.darkTheme : s.lightTheme, scheme)
+  const theme = activeTheme(s, systemDark)
+  const scheme = theme.scheme
   const accent = resolveAccent(s, theme)
   const custom = scheme === 'dark' ? s.textColorDark : s.textColorLight
   const themeInk = custom || theme.text
@@ -170,10 +148,9 @@ export function computeAppearance(s: DumbifySettings, systemDark = false, opts: 
   const floating = wallpaper === 'window'
   const onPanels = floating && !opts.plain
 
-  const preset = s.wallpaper.source === 'preset' ? getPreset(s.wallpaper.presetId) : undefined
-  // A pattern is drawn in the theme's own colours - a few faint marks on its page - so as
-  // far as the text is concerned, it is the page.
-  const average = preset?.kind === 'pattern' ? theme.bg : (s.wallpaper.average || preset?.average || theme.bg)
+  // Patterns have no average: they are drawn in the theme's own colours, so as far as the
+  // text is concerned they are the page.
+  const average = s.wallpaper.average || theme.bg
   const fade = s.wallpaperFade
   // Panels over a wallpaper: what they are made of, and how much of it there is. Solid
   // is opaque, glass lets the wallpaper through, clear is no panel at all.
@@ -210,8 +187,8 @@ export function computeAppearance(s: DumbifySettings, systemDark = false, opts: 
   }
   if (onPanels) {
     // However the wallpaper shows through, secondary text stays readable.
-    text2 = towardInk(text2, ink, tone, 4.5)
-    text3 = towardInk(text3, ink, tone, 3)
+    text2 = ensureContrast(text2, tone, 4.5, ink)
+    text3 = ensureContrast(text3, tone, 3, ink)
     if (contrast(ink, surface) < 4.5) surface = raisedSurface(tone, ink, dark)
   }
 
@@ -258,12 +235,9 @@ export function computeAppearance(s: DumbifySettings, systemDark = false, opts: 
     '--df-panel': panel,
     '--df-panel-side': panelSide,
     '--df-panel-blur': panelBlur,
-    '--df-menu': surface,
 
     '--df-font-read': getFont(s.font).stack,
     '--df-title-weight': String(getFont(s.font).titleWeight),
-    '--df-font-ui': UI_FONT,
-    '--df-font-mono': MONO_FONT,
     '--df-font-size': `${s.fontSize}px`,
     '--df-ui-size': `${uiFontSize(s.fontSize)}px`,
     '--df-leading': LEADING[s.lineSpacing],
@@ -281,7 +255,6 @@ export function computeAppearance(s: DumbifySettings, systemDark = false, opts: 
     '--df-wall-size': s.wallpaperFit === 'fill' ? 'cover' : s.wallpaperFit === 'fit' ? 'contain' : 'auto',
     '--df-wall-repeat': s.wallpaperFit === 'tile' ? 'repeat' : 'no-repeat',
     '--df-wall-average': average,
-    '--df-paint': paint,
   }
 
   const hidden: string[] = []
@@ -294,10 +267,7 @@ export function computeAppearance(s: DumbifySettings, systemDark = false, opts: 
     scheme,
     // Light or dark as the text actually sits: a dark tint under a light theme is dark.
     tone: dark ? 'dark' : 'light',
-    theme: theme.id,
     layout: s.layout,
-    density: s.density,
-    corners: s.corners,
     width: s.pageWidth,
     sidebar: s.sidebar,
     watch: s.watchLayout,
@@ -309,48 +279,32 @@ export function computeAppearance(s: DumbifySettings, systemDark = false, opts: 
     hide: hidden.join(' '),
   }
 
-  const panels: PanelLegibility | null = onPanels ? { tone, ink, inkChanged, ratio: contrast(ink, tone) } : null
-  return { scheme, theme, accent, vars, attrs, paint, wallpaper, panels }
+  const panels: PanelLegibility | null = onPanels ? { ink, inkChanged } : null
+  return { scheme, theme, vars, attrs, paint, wallpaper, panels }
 }
 
 /** The DOM half: writes an Appearance onto an element. */
-export function applyAppearance(el: HTMLElement, a: Appearance) {
+export function applyAppearance(el: HTMLElement, a: Pick<Appearance, 'vars' | 'attrs'>) {
   for (const [k, v] of Object.entries(a.vars)) el.style.setProperty(k, v)
   for (const [k, v] of Object.entries(a.attrs)) el.setAttribute(`data-${k}`, v)
 }
 
 /** Whether a colour is legible enough on the theme to be used as body text. */
 export function textColorWarning(color: string, theme: Theme): string | null {
-  if (!isHex(color)) return null
   const ratio = contrast(color, theme.bg)
   if (ratio >= 4.5) return null
   return `Low contrast on ${theme.name} (${ratio.toFixed(1)}:1). Text may be hard to read.`
 }
 
 export function systemPrefersDark(): boolean {
-  try {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches
-  } catch {
-    return false
-  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
 }
 
 /** Calls back whenever the OS switches between light and dark. */
-export function onSystemSchemeChange(cb: (dark: boolean) => void): () => void {
-  try {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const listener = (e: MediaQueryListEvent) => cb(e.matches)
-    mq.addEventListener('change', listener)
-    return () => mq.removeEventListener('change', listener)
-  } catch {
-    return () => {}
-  }
+export function onSystemSchemeChange(cb: () => void) {
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', cb)
 }
 
 export function prefersReducedMotion(): boolean {
-  try {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  } catch {
-    return false
-  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }

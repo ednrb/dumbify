@@ -13,15 +13,6 @@ function staticallyDeclared(): boolean {
   return !!chrome.runtime.getManifest().content_scripts?.length
 }
 
-async function registeredScript(): Promise<chrome.scripting.RegisteredContentScript | null> {
-  try {
-    const [found] = await chrome.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] })
-    return found ?? null
-  } catch {
-    return null
-  }
-}
-
 // The hashed js/css filenames are only known at build time, so the vite plugin writes
 // the manifest entry it removed to this file.
 async function wantedScript(): Promise<chrome.scripting.RegisteredContentScript> {
@@ -37,7 +28,7 @@ async function syncContentScript(): Promise<boolean> {
   if (staticallyDeclared()) return false
 
   const { enabled } = await getSettings()
-  const current = await registeredScript()
+  const [current] = await chrome.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] })
 
   if (!enabled) {
     if (!current) return false
@@ -96,11 +87,6 @@ onSettingsChange(() => {
   })
 })
 
-interface YTDataMessage {
-  type: 'GET_YT_DATA'
-  name: string
-}
-
 interface YTCfgMessage {
   type: 'GET_YT_CFG'
 }
@@ -111,7 +97,7 @@ interface OpenOptionsMessage {
   section?: string
 }
 
-type BGMessage = YTDataMessage | YTCfgMessage | OpenOptionsMessage
+type BGMessage = YTCfgMessage | OpenOptionsMessage
 
 // Reuses an open settings tab rather than stacking a new one per click, and lands on the
 // section asked for.
@@ -139,60 +125,26 @@ async function openOptions(section?: string) {
   await chrome.tabs.create({ url: page + hash })
 }
 
-// GET_YT_DATA evaluates window[name] in the page's MAIN world. Only this extension can
-// reach onMessage (there is no externally_connectable), but there is no reason for the
-// name to be open-ended - these are the only two globals anything asks for.
-const READABLE_GLOBALS = new Set(['ytInitialData', 'ytInitialPlayerResponse'])
+/** A copy of the page's own ytcfg, read in its MAIN world, or null. */
+async function readYtCfg(tabId: number): Promise<unknown> {
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: () => {
+      const cfg = (window as any).ytcfg
+      return JSON.parse(JSON.stringify(cfg?.data_ ?? cfg ?? null))
+    },
+  })
+  return res?.result ?? null
+}
 
 chrome.runtime.onMessage.addListener((message: BGMessage, sender, sendResponse) => {
-  if (message.type === 'GET_YT_DATA') {
-    const tabId = sender.tab?.id
-    if (!tabId || !READABLE_GLOBALS.has(message.name)) { sendResponse(null); return }
-
-    chrome.scripting.executeScript({
-      target: { tabId },
-      world: 'MAIN',
-      func: (name: string) => {
-        try {
-          const val = (window as any)[name]
-          if (val === undefined || val === null) return null
-          return JSON.parse(JSON.stringify(val))
-        } catch { return null }
-      },
-      args: [message.name],
-    }).then((results) => {
-      const data = results?.[0]?.result ?? null
-      sendResponse(data)
-    }).catch(() => sendResponse(null))
-
-    return true
-  }
-
-  if (message.type === 'GET_YT_CFG') {
-    const tabId = sender.tab?.id
-    if (!tabId) { sendResponse(null); return }
-
-    chrome.scripting.executeScript({
-      target: { tabId },
-      world: 'MAIN',
-      func: () => {
-        try {
-          const cfg = (window as any).ytcfg
-          if (!cfg) return null
-          const data = cfg.data_ ?? cfg
-          return JSON.parse(JSON.stringify(data))
-        } catch { return null }
-      },
-    }).then((results) => {
-      const data = results?.[0]?.result ?? null
-      sendResponse(data)
-    }).catch(() => sendResponse(null))
-
-    return true
-  }
-
   if (message.type === 'OPEN_OPTIONS') {
     void openOptions(message.section)
     return
   }
+  const tabId = sender.tab?.id
+  if (!tabId) { sendResponse(null); return }
+  readYtCfg(tabId).then(sendResponse, () => sendResponse(null))
+  return true
 })

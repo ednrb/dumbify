@@ -2,21 +2,20 @@
 // in the background, and a failed save puts things back and says why.
 
 import { getSettings, onSettingsChange, setSettings } from '../core/storage'
+import { onSystemSchemeChange } from '../core/appearance'
 import { DEFAULT_SETTINGS, applySettingsPatch, type DumbifySettings } from '../core/settings'
 
-type Listener = (s: DumbifySettings, prev: DumbifySettings) => void
+type Listener = (s: DumbifySettings) => void
 
 export class SettingsStore {
   value: DumbifySettings = DEFAULT_SETTINGS
-  private listeners = new Set<Listener>()
+  private listeners: Listener[] = []
   private inflight = 0
   private dragging = false
 
-  constructor(
-    private readonly hooks: { saved?: () => void; failed?: (message: string) => void } = {},
-  ) {}
+  constructor(private readonly hooks: { saved: () => void; failed: (message: string) => void }) {}
 
-  async load(): Promise<DumbifySettings> {
+  async load() {
     this.value = await getSettings()
     // Changes made elsewhere - the popup, another settings tab, the page's own menu -
     // land here. Our own saves echo back too; while one is in flight the echo of an
@@ -25,14 +24,12 @@ export class SettingsStore {
       if (this.inflight > 0 || this.dragging) return
       this.set(s)
     })
-    this.emit(this.value)
-    return this.value
+    onSystemSchemeChange(() => this.set(this.value))
   }
 
-  subscribe(fn: Listener): () => void {
-    this.listeners.add(fn)
-    fn(this.value, this.value)
-    return () => this.listeners.delete(fn)
+  subscribe(fn: Listener) {
+    this.listeners.push(fn)
+    fn(this.value)
   }
 
   /** Shows a change without saving it - a slider mid-drag. */
@@ -50,11 +47,11 @@ export class SettingsStore {
       const stored = await setSettings(patch)
       this.inflight--
       if (this.inflight === 0 && !this.dragging) this.set(stored)
-      this.hooks.saved?.()
+      this.hooks.saved()
       return true
     } catch (err) {
       this.inflight--
-      this.hooks.failed?.(err instanceof Error ? err.message : 'Couldn’t save that change')
+      this.hooks.failed(err instanceof Error ? err.message : 'Couldn’t save that change')
       this.set(await getSettings())
       return false
     }
@@ -67,12 +64,7 @@ export class SettingsStore {
   }
 
   private set(next: DumbifySettings) {
-    const prev = this.value
     this.value = next
-    this.emit(prev)
-  }
-
-  private emit(prev: DumbifySettings) {
-    for (const fn of this.listeners) fn(this.value, prev)
+    for (const fn of this.listeners) fn(next)
   }
 }

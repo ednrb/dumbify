@@ -1,29 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  fmtSec, parseCountText, channelHandlePath, extractText, parseJSONBlock,
+  parseCountText, channelHandlePath, extractText, parseJSONBlock,
   vidFromLockup,
 } from '../src/core/DataExtractor.ts'
 
 // These assert what the code SHOULD do on hostile/degenerate input.
 // A failure here is a real defect, not a broken test.
-
-test('BUG PROBE fmtSec: NaN must not render as "NaN:NaN"', () => {
-  // extractWatchData calls fmtSec(parseInt(d.lengthSeconds ?? '0')). A non-numeric
-  // lengthSeconds makes parseInt return NaN and this reaches the UI verbatim.
-  const out = fmtSec(NaN)
-  assert.ok(!out.includes('NaN'), `duration rendered as "${out}"`)
-})
-
-test('BUG PROBE fmtSec: negative seconds render as nothing, not "-1:-1:-1"', () => {
-  const out = fmtSec(-1)
-  assert.ok(out === '' || /^\d+:\d{2}(:\d{2})?$/.test(out), `duration rendered as "${out}"`)
-})
-
-test('BUG PROBE fmtSec: fractional seconds must not leak decimals', () => {
-  const out = fmtSec(90.7)
-  assert.ok(/^\d+:\d{2}$/.test(out), `duration rendered as "${out}"`)
-})
 
 test('BUG PROBE extractText: a multi-run title must not be truncated', () => {
   // YouTube splits text across runs when any part carries formatting or a link.

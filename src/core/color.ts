@@ -45,18 +45,16 @@ export function normalizeHex(hex: string): string {
 export function mix(a: string, b: string, t: number): string {
   const x = parseHex(a)
   const y = parseHex(b)
-  const k = Math.max(0, Math.min(1, t))
   return toHex({
-    r: x.r + (y.r - x.r) * k,
-    g: x.g + (y.g - x.g) * k,
-    b: x.b + (y.b - x.b) * k,
+    r: x.r + (y.r - x.r) * t,
+    g: x.g + (y.g - x.g) * t,
+    b: x.b + (y.b - x.b) * t,
   })
 }
 
 export function rgba(hex: string, alpha: number): string {
   const { r, g, b } = parseHex(hex)
-  const a = Math.max(0, Math.min(1, alpha))
-  return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`
+  return `rgba(${r}, ${g}, ${b}, ${Number(alpha.toFixed(3))})`
 }
 
 // WCAG 2.x relative luminance.
@@ -85,9 +83,10 @@ export function isDark(hex: string): boolean {
  * until it reaches `min`. A GNOME accent like #9141ac is a fine fill colour but reads at
  * barely 3:1 as text on a near-black page, so text uses this corrected version.
  */
-export function ensureContrast(fg: string, bg: string, min: number): string {
+export function ensureContrast(
+  fg: string, bg: string, min: number, target = isDark(bg) ? '#ffffff' : '#000000',
+): string {
   if (contrast(fg, bg) >= min) return normalizeHex(fg)
-  const target = isDark(bg) ? '#ffffff' : '#000000'
   let lo = 0
   let hi = 1
   // Binary search for the smallest mix that clears the bar; 12 steps is sub-1/255.
@@ -130,7 +129,6 @@ export function toHsl(hex: string): HSL {
 
 export function fromHsl({ h, s, l }: HSL): string {
   const hue = ((h % 360) + 360) % 360 / 360
-  if (s === 0) return toHex({ r: l * 255, g: l * 255, b: l * 255 })
   const q = l < 0.5 ? l * (1 + s) : l + s - l * s
   const p = 2 * l - q
   const conv = (t: number) => {

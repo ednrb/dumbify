@@ -1,42 +1,33 @@
 import fontFaces from '../styles/fonts.css?raw'
-import type { NavigationState, Route } from '../types'
-import type { Feature } from '../core/FeatureManager'
+import type { Feature, NavigationState, Route } from '../types'
 import {
-  closeDrawer, isDrawerOpen, onAppearance, openDrawer, root, showToast, sidebar, topbar,
+  closeDrawer, isDrawerOpen, onAppearance, openDrawer, root, sidebar, topbar,
 } from '../core/UIEngine'
 import { linkTo, navigateTo } from '../core/PageManager'
-import { getSettings, setSettings } from '../core/storage'
 import type { DumbifySettings } from '../core/settings'
 import { h, setSwitch } from '../ui/dom'
 import { brandMark, icon } from '../ui/icons'
 import { NAV_LIBRARY, NAV_MAIN, ROUTE_ICONS, ROUTE_NAMES, isModKey, shortcutLabel, type NavItem } from '../ui/routes'
-import { closeViewMenu, openOptions, toggleViewMenu } from './view-menu'
+import { closeViewMenu, openOptions, save, toggleViewMenu } from './view-menu'
 
 // The @font-face rules live in styles/fonts.css; only the src URLs have to be built
 // here, because chrome.runtime.getURL is the sole way to get a path that resolves
 // against the extension rather than youtube.com.
 function injectFonts() {
-  if (document.getElementById('df-fonts')) return
   const style = document.createElement('style')
-  style.id = 'df-fonts'
   style.textContent = fontFaces.replace(/url\("\/fonts\//g, `url("${chrome.runtime.getURL('fonts/')}`)
   document.head.appendChild(style)
 }
 
-let linkEls: { route: Route; el: HTMLAnchorElement }[] = []
+const linkEls: { route: Route; el: HTMLAnchorElement }[] = []
 let currentRoute: Route = 'home'
-let unsubAppearance: (() => void) | null = null
-let searchInput: HTMLInputElement | null = null
-let crumbLabel: HTMLElement | null = null
-let crumbIcon: HTMLElement | null = null
-let darkSwitch: HTMLButtonElement | null = null
-let sidebarToggle: HTMLButtonElement | null = null
+let searchInput: HTMLInputElement
+let crumbLabel: HTMLElement
+let crumbIcon: HTMLElement
+let darkSwitch: HTMLButtonElement
+let sidebarToggle: HTMLButtonElement
 let scheme: 'light' | 'dark' = 'light'
 let sidebarMode: DumbifySettings['sidebar'] = 'expanded'
-
-function save(patch: Partial<DumbifySettings>) {
-  setSettings(patch).catch((err) => showToast(err instanceof Error ? err.message : 'Couldn’t save that change'))
-}
 
 function updateActiveLink() {
   for (const { route, el } of linkEls) {
@@ -49,30 +40,30 @@ function updateActiveLink() {
 
 /** Names the page in the top bar - a channel's name, a playlist's title, a search. */
 export function setCrumbs(label: string) {
-  if (crumbLabel) crumbLabel.textContent = label
+  crumbLabel.textContent = label
 }
 
 function paintRoute(nav: NavigationState) {
   currentRoute = nav.route
   root.dataset.route = nav.route
   updateActiveLink()
-  const name = ROUTE_NAMES[nav.route] ?? 'YouTube'
+  const name = ROUTE_NAMES[nav.route]
   document.title = `${name} · Dumbify`
-  if (crumbLabel) crumbLabel.textContent = nav.route === 'search' && nav.searchQuery ? nav.searchQuery : name
-  if (crumbIcon) crumbIcon.replaceChildren(icon(ROUTE_ICONS[nav.route] ?? 'home'))
-  if (searchInput) searchInput.value = nav.route === 'search' ? (nav.searchQuery ?? '') : ''
+  crumbLabel.textContent = nav.route === 'search' && nav.searchQuery ? nav.searchQuery : name
+  crumbIcon.replaceChildren(icon(ROUTE_ICONS[nav.route]))
+  searchInput.value = nav.route === 'search' ? (nav.searchQuery ?? '') : ''
   closeDrawer()
 }
 
 function submitSearch() {
-  const q = searchInput?.value.trim()
+  const q = searchInput.value.trim()
   if (q) navigateTo(`/results?search_query=${encodeURIComponent(q)}`)
 }
 
 function focusSearch() {
   closeDrawer()
-  searchInput?.focus()
-  searchInput?.select()
+  searchInput.focus()
+  searchInput.select()
 }
 
 function narrow(): boolean {
@@ -140,7 +131,6 @@ function navLink(item: NavItem): HTMLAnchorElement {
 }
 
 function paintSidebarToggle() {
-  if (!sidebarToggle) return
   const hidden = sidebarMode === 'hidden'
   const rail = sidebarMode === 'rail'
   const label = hidden ? 'Keep sidebar open' : rail ? 'Expand sidebar' : 'Hide sidebar'
@@ -150,9 +140,6 @@ function paintSidebarToggle() {
 }
 
 function buildSidebar() {
-  if (!sidebar) return
-  linkEls = []
-
   const brand = h('a', { class: 'df-brand', 'aria-label': 'Dumbify home' }, brandMark(), h('span', { class: 'df-brand-name', text: 'dumbify' }))
   linkTo(brand, '/')
   sidebarToggle = h('button', { class: 'df-icon-btn df-sidebar-toggle', type: 'button' })
@@ -179,7 +166,7 @@ function buildSidebar() {
     title: `Dark mode (${shortcutLabel('L', true)})`, onclick: toggleDarkMode,
   }, icon('moon'), h('span', { class: 'df-nav-label', text: 'Dark mode' }), h('span', { class: 'df-switch' }))
 
-  const settingsBtn = h('button', { class: 'df-nav-link', type: 'button', title: 'Settings', onclick: () => openOptions() },
+  const settingsBtn = h('button', { class: 'df-nav-link', type: 'button', title: 'Settings', onclick: openOptions },
     icon('sliders'), h('span', { class: 'df-nav-label', text: 'Settings' }))
 
   const foot = h('div', { class: 'df-sidebar-foot' }, darkSwitch, settingsBtn,
@@ -190,22 +177,20 @@ function buildSidebar() {
 }
 
 function buildTopbar() {
-  if (!topbar) return
   const drawerBtn = h('button', {
     class: 'df-icon-btn df-drawer-btn', type: 'button', 'aria-label': 'Open navigation',
     'aria-expanded': 'false', onclick: () => openDrawer(),
   }, icon('menu'))
 
-  crumbIcon = h('span', null, icon('home'))
+  crumbIcon = h('span')
   crumbLabel = h('span', { class: 'df-crumbs-label' })
   const crumbs = h('div', { class: 'df-crumbs' }, crumbIcon, crumbLabel)
 
-  const input = h('input', {
+  searchInput = h('input', {
     class: 'df-search-input', type: 'search', placeholder: 'Search YouTube',
     'aria-label': 'Search YouTube', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search',
   })
-  searchInput = input
-  const form = h('form', { class: 'df-search', role: 'search' }, icon('search'), input, h('span', { class: 'df-kbd', text: shortcutLabel('K') }))
+  const form = h('form', { class: 'df-search', role: 'search' }, icon('search'), searchInput, h('span', { class: 'df-kbd', text: shortcutLabel('K') }))
   form.addEventListener('submit', (e) => { e.preventDefault(); submitSearch() })
 
   const viewBtn = h('button', {
@@ -218,8 +203,6 @@ function buildTopbar() {
 }
 
 export const shellFeature: Feature = {
-  id: 'shell',
-
   mount(nav: NavigationState) {
     injectFonts()
     buildSidebar()
@@ -227,28 +210,18 @@ export const shellFeature: Feature = {
     paintRoute(nav)
     document.addEventListener('keydown', onKeyDown)
 
-    unsubAppearance = onAppearance((s, a) => {
+    onAppearance((s, a) => {
       scheme = a.scheme
       setSwitch(darkSwitch, a.scheme === 'dark')
-      if (s.sidebar !== sidebarMode) {
-        sidebarMode = s.sidebar
-        rememberShown(s.sidebar)
-        paintSidebarToggle()
-      }
+      sidebarMode = s.sidebar
+      rememberShown(s.sidebar)
+      paintSidebarToggle()
     })
-    // The first paint before settings arrive reads the stored mode directly.
-    getSettings().then((s) => { sidebarMode = s.sidebar; rememberShown(s.sidebar); paintSidebarToggle() })
   },
 
   unmount() {
     closeViewMenu()
     document.removeEventListener('keydown', onKeyDown)
-    sidebar?.replaceChildren()
-    topbar?.replaceChildren()
-    linkEls = []
-    searchInput = null
-    unsubAppearance?.()
-    unsubAppearance = null
   },
 
   update(nav: NavigationState) {

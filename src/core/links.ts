@@ -1,14 +1,7 @@
 // Kept apart from PageManager so it can be tested: PageManager reads location at import
 // time, which a test runner has no answer for.
 
-/** The click modifiers browsers use for "open this somewhere else". */
-export interface ModifiedClick {
-  metaKey: boolean
-  ctrlKey: boolean
-  shiftKey: boolean
-  altKey: boolean
-  button: number
-}
+type ModifiedClick = Pick<MouseEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'button'>
 
 // Cmd/Ctrl-click opens a new tab, Shift a new window, Alt downloads, middle-click a
 // background tab. All of them are the reader asking the browser for something we have

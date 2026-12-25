@@ -7,17 +7,12 @@ import { h } from '../ui/dom'
 import { icon } from '../ui/icons'
 import type { DumbifySettings } from '../core/settings'
 
-export type PreviewPage = 'feed' | 'watch'
+type PreviewPage = 'feed' | 'watch'
 
 const FRAME_W = 1280
 const FRAME_H = 800
 
-export interface PreviewFrame {
-  el: HTMLElement
-  showPage(page: PreviewPage): void
-}
-
-export function createPreview(store: SettingsStore): PreviewFrame {
+export function createPreview(store: SettingsStore) {
   const iframe = h('iframe', {
     src: '../preview/index.html',
     title: 'Live preview of the reading view',
@@ -90,27 +85,23 @@ export function createPreview(store: SettingsStore): PreviewFrame {
   )
 
   const COLLAPSED = 'dumbify:preview-collapsed'
+  let remembered: string | null = null
+  try { remembered = localStorage.getItem(COLLAPSED) } catch { /* private window */ }
   const setCollapsed = (collapsed: boolean) => {
     el.classList.toggle('is-collapsed', collapsed)
     toggle.setAttribute('aria-expanded', String(!collapsed))
     toggle.setAttribute('aria-label', collapsed ? 'Show the live preview' : 'Hide the live preview')
-    if (!collapsed) requestAnimationFrame(fit)
   }
   toggle.addEventListener('click', () => {
     const collapsed = !el.classList.contains('is-collapsed')
     setCollapsed(collapsed)
-    try { localStorage.setItem(COLLAPSED, collapsed ? '1' : '0') } catch { /* private window */ }
+    remembered = collapsed ? '1' : '0'
+    try { localStorage.setItem(COLLAPSED, remembered) } catch { /* private window */ }
   })
-  let remembered: string | null = null
-  try { remembered = localStorage.getItem(COLLAPSED) } catch { /* private window */ }
   // Floating, it would cover settings: unless told otherwise, it starts tucked away.
   const floating = window.matchMedia('(max-width: 860px)')
   setCollapsed(remembered === null ? floating.matches : remembered === '1')
-  floating.addEventListener('change', (e) => {
-    let chosen: string | null = null
-    try { chosen = localStorage.getItem(COLLAPSED) } catch { /* private window */ }
-    if (chosen === null) setCollapsed(e.matches)
-  })
+  floating.addEventListener('change', (e) => { if (remembered === null) setCollapsed(e.matches) })
 
   return { el, showPage: setPage }
 }

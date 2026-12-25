@@ -1,21 +1,19 @@
 /* ===== Dumbify reading view ===== */
 /* WARNING: never use `rem` - YouTube sets html { font-size: 10px }. Reading content is
    sized in em off the root's reading size; interface chrome uses --df-ui-size. */
-/* Every colour, size and font below is a custom property written by
-   core/appearance.ts. The values on #dumbify-root are only the first-paint fallback
-   (the Paper theme) for the instant before settings are read. */
+/* Colours, sizes and fonts are custom properties written by core/appearance.ts, on the root
+   itself. Only the layout ones below are set here. */
 
 /* ---- Before mount ---- */
 
 /* Hide YouTube the instant this stylesheet lands. --df-paint is set synchronously by
    content.ts from the last theme it saw, so a dark-theme reader gets a dark first frame
    rather than a flash of paper. */
-html {
+html:root:not(.df-failed) {
   background: var(--df-paint, #f7f5ee) !important;
-  min-height: 100%;
 }
 @media (prefers-color-scheme: dark) {
-  html {
+  html:root:not(.df-failed) {
     background: var(--df-paint, #1d1d1d) !important;
   }
 }
@@ -39,51 +37,8 @@ html.df-failed #dumbify-root {
 /* ---- Root ---- */
 
 #dumbify-root {
-  --df-bg: #f7f5ee;
-  --df-sidebar: #efece3;
-  --df-surface: #fffdf8;
-  --df-text: #2a2926;
-  --df-text-2: #67635a;
-  --df-text-3: #8f8a7e;
-  --df-border: #e2ded2;
-  --df-border-strong: #d0cbbe;
-  --df-hover: rgba(42, 41, 38, 0.055);
-  --df-active: rgba(42, 41, 38, 0.09);
-  --df-accent: #b0472a;
-  --df-accent-text: #b0472a;
-  --df-accent-fg: #ffffff;
-  --df-accent-soft: rgba(176, 71, 42, 0.13);
-  --df-selection: rgba(176, 71, 42, 0.28);
-  --df-focus: rgba(176, 71, 42, 0.55);
-  --df-shadow: rgba(15, 15, 15, 0.12);
-  --df-live: #dc3e42;
-  --df-pattern: rgba(42, 41, 38, 0.13);
-  --df-halo: rgba(255, 255, 255, 0.78);
-  --df-wall-base: #f7f5ee;
-  --df-panel: var(--df-bg);
-  --df-panel-side: var(--df-sidebar);
-  --df-panel-blur: 0px;
-  --df-menu: var(--df-surface);
-  --df-font-read: "Inter Tight", ui-sans-serif, system-ui, sans-serif;
-  --df-font-ui: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-  --df-font-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --df-title-weight: 500;
-  --df-font-size: 20px;
-  --df-ui-size: 14px;
-  --df-leading: 1.6;
-  --df-radius-sm: 4px;
-  --df-radius: 6px;
-  --df-radius-lg: 12px;
-  --df-row-pad: 0.78em;
-  --df-gap: 16px;
-  --df-page-width: 940px;
-  --df-wall-blur: 0px;
-  --df-wall-fade: transparent;
-  --df-wall-position: 50% 50%;
-  --df-wall-size: cover;
-  --df-wall-repeat: no-repeat;
-  --df-wall-average: var(--df-bg);
-
+  --df-font-ui: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Inter Tight", Helvetica, Arial, sans-serif;
+  --df-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --df-sidebar-w: 248px;
   --df-topbar-h: 52px;
   --df-frame: 0px;
@@ -91,11 +46,9 @@ html.df-failed #dumbify-root {
   --df-glass-edge: color-mix(in srgb, var(--df-text) 11%, transparent);
 
   box-sizing: border-box;
-  display: block;
   position: fixed;
   inset: 0;
   z-index: 2147483647;
-  margin: 0;
   overflow: hidden;
   font-family: var(--df-font-read);
   font-size: var(--df-font-size);
@@ -163,12 +116,12 @@ html.df-failed #dumbify-root {
 }
 
 .df-sr-only {
-  position: absolute !important;
-  width: 1px !important;
-  height: 1px !important;
-  overflow: hidden !important;
-  clip: rect(0 0 0 0) !important;
-  white-space: nowrap !important;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* ---- Wallpaper ---- */
@@ -205,8 +158,6 @@ html.df-failed #dumbify-root {
 }
 
 video.df-wall {
-  top: calc(var(--df-wall-blur) * -2);
-  left: calc(var(--df-wall-blur) * -2);
   width: calc(100% + var(--df-wall-blur) * 4);
   height: calc(100% + var(--df-wall-blur) * 4);
   object-fit: cover;
@@ -267,7 +218,6 @@ video.df-wall {
   z-index: 1;
   display: flex;
   height: 100%;
-  min-height: 0;
   padding: var(--df-frame);
   gap: var(--df-frame);
 }
@@ -279,7 +229,6 @@ video.df-wall {
   width: var(--df-sidebar-w);
   display: flex;
   flex-direction: column;
-  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--df-panel-side);
@@ -294,7 +243,6 @@ video.df-wall {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -303,7 +251,6 @@ video.df-wall {
 .df-sheet {
   position: relative;
   flex: 1 1 auto;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -320,10 +267,6 @@ video.df-wall {
   flex: 1 0 auto;
 }
 
-#dumbify-root[data-width="full"] #dumbify-content {
-  max-width: none;
-}
-
 /* Over a wallpaper, the sidebar and the page float as panels. */
 #dumbify-root[data-wallpaper="window"] .df-sidebar,
 #dumbify-root[data-wallpaper="window"] .df-sheet {
@@ -334,7 +277,6 @@ video.df-wall {
 
 #dumbify-root[data-surface="glass"] .df-sidebar,
 #dumbify-root[data-surface="glass"] .df-sheet {
-  -webkit-backdrop-filter: blur(var(--df-panel-blur)) saturate(1.2);
   backdrop-filter: blur(var(--df-panel-blur)) saturate(1.2);
 }
 
@@ -618,8 +560,6 @@ video.df-wall {
     bottom: 0;
     left: 0;
     width: 272px;
-    max-width: 86vw;
-    margin: 0;
     border-radius: 0;
     transform: translateX(-105%);
     visibility: hidden;
@@ -679,19 +619,9 @@ video.df-wall {
   animation: df-fade-in 160ms ease;
 }
 
-.df-drawer-btn {
-  display: none;
-}
-
-@media (max-width: 860px) {
-  .df-drawer-btn {
-    display: inline-grid;
-  }
-}
-
 @media (min-width: 861px) {
-  #dumbify-root[data-sidebar="hidden"] .df-drawer-btn {
-    display: inline-grid;
+  #dumbify-root:not([data-sidebar="hidden"]) .df-drawer-btn {
+    display: none;
   }
 }
 
@@ -708,7 +638,6 @@ video.df-wall {
   min-height: var(--df-topbar-h);
   padding: 8px 12px 8px 16px;
   background: var(--df-bar);
-  -webkit-backdrop-filter: blur(16px) saturate(1.3);
   backdrop-filter: blur(16px) saturate(1.3);
   border-bottom: 1px solid transparent;
   font-family: var(--df-font-ui);
@@ -728,7 +657,6 @@ video.df-wall {
   min-width: 0;
   padding: 4px 8px;
   margin-left: -4px;
-  border-radius: var(--df-radius);
   color: var(--df-text);
   font-weight: 500;
 }
@@ -770,8 +698,6 @@ video.df-wall {
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius);
   background: var(--df-hover);
-  color: var(--df-text);
-  outline: none;
   transition: border-color 140ms, background-color 140ms, box-shadow 140ms;
 }
 
@@ -828,12 +754,8 @@ video.df-wall {
   padding: 6px;
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius-lg);
-  background: var(--df-menu);
-  color: var(--df-text);
+  background: var(--df-surface);
   box-shadow: 0 0 0 1px rgba(15, 15, 15, 0.02), 0 4px 8px -2px var(--df-shadow), 0 16px 36px -8px var(--df-shadow);
-  font-family: var(--df-font-ui);
-  font-size: var(--df-ui-size);
-  line-height: 1.4;
   text-shadow: none;
   animation: df-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
   transform-origin: top right;
@@ -862,12 +784,10 @@ video.df-wall {
   border-radius: var(--df-radius);
 }
 
-.df-menu-row > label,
 .df-menu-row > span:first-child {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--df-text);
 }
 
 .df-menu-row .df-icon {
@@ -886,7 +806,6 @@ video.df-wall {
   border: 0;
   border-radius: var(--df-radius);
   background: transparent;
-  color: var(--df-text);
   text-align: left;
   cursor: pointer;
 }
@@ -899,10 +818,6 @@ video.df-wall {
   width: 16px;
   height: 16px;
   color: var(--df-text-2);
-}
-
-.df-menu-item .df-kbd {
-  margin-left: auto;
 }
 
 .df-menu-foot {
@@ -958,7 +873,8 @@ video.df-wall {
   background: var(--df-hover);
 }
 
-.df-seg > button {
+.df-seg > label {
+  position: relative;
   display: inline-grid;
   place-items: center;
   min-width: 30px;
@@ -973,19 +889,18 @@ video.df-wall {
   font-weight: 500;
 }
 
-.df-seg > button:hover {
+.df-seg > label:hover {
   color: var(--df-text);
 }
 
-.df-seg > button[aria-checked="true"] {
-  background: var(--df-menu);
+.df-seg > label:has(:checked) {
+  background: var(--df-surface);
   color: var(--df-text);
   box-shadow: 0 1px 2px var(--df-shadow), 0 0 0 1px var(--df-border);
 }
 
-.df-seg .df-icon {
-  width: 16px;
-  height: 16px;
+.df-seg > label:has(:focus-visible) {
+  outline: 2px solid var(--df-focus);
 }
 
 .df-stepper {
@@ -998,7 +913,6 @@ video.df-wall {
   min-width: 40px;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  color: var(--df-text);
 }
 
 .df-stepper .df-icon-btn {
@@ -1028,7 +942,6 @@ video.df-wall {
   font: 500 var(--df-ui-size)/1.4 var(--df-font-ui);
   box-shadow: 0 8px 24px var(--df-shadow);
   animation: df-rise 180ms ease;
-  text-shadow: none;
 }
 
 @keyframes df-pop {
@@ -1079,7 +992,9 @@ video.df-wall {
   height: 16px;
 }
 
-.df-btn:disabled {
+.df-btn:disabled,
+.df-save-row:disabled,
+.df-comment-action:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -1106,14 +1021,7 @@ video.df-wall {
 
 .df-page-head {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
   padding: 26px 0 22px;
-}
-
-.df-page-head-body {
-  min-width: 0;
 }
 
 .df-page-icon {
@@ -1146,12 +1054,10 @@ video.df-wall {
 
 .df-page-title {
   margin: 0;
-  font-family: var(--df-font-read);
   font-weight: var(--df-title-weight);
   font-size: 2em;
   line-height: 1.12;
   letter-spacing: -0.022em;
-  color: var(--df-text);
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
@@ -1185,6 +1091,7 @@ video.df-wall {
 }
 
 .df-chip {
+  background: none;
   display: inline-flex;
   align-items: center;
   height: 28px;
@@ -1217,9 +1124,6 @@ video.df-wall {
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius);
   background: var(--df-surface);
-  color: var(--df-text);
-  font-family: var(--df-font-ui);
-  font-size: var(--df-ui-size);
   cursor: pointer;
 }
 
@@ -1238,7 +1142,9 @@ video.df-wall {
   flex: none;
   padding: 8px 10px 9px;
   margin-bottom: -1px;
+  border: 0;
   border-bottom: 2px solid transparent;
+  background: none;
   color: var(--df-text-2);
   font-weight: 500;
   cursor: pointer;
@@ -1264,15 +1170,12 @@ video.df-wall {
 /* Row numbers come from a counter rather than JS: an infinitely scrolled feed used to
    renumber the whole list once per page. Counters run in document order, so this also
    numbers straight through the date groups. */
-.df-item-row {
-  counter-increment: df-item;
-}
-
 .df-item-number::before {
   content: counter(df-item, decimal-leading-zero);
 }
 
 .df-item-row {
+  counter-increment: df-item;
   position: relative;
   display: grid;
   grid-template-columns: calc(var(--df-ui-size) * 2.1) minmax(0, 1fr) auto;
@@ -1281,14 +1184,12 @@ video.df-wall {
   margin: 0 -10px;
   padding: var(--df-row-pad) 10px;
   border-radius: var(--df-radius);
-  color: inherit;
   text-decoration: none;
   cursor: pointer;
   transition: background-color 120ms;
 }
 
-.df-item-row + .df-item-row::before,
-.df-date-group-header + .df-item-row::before {
+.df-item-row + .df-item-row::before {
   content: '';
   position: absolute;
   top: 0;
@@ -1296,10 +1197,6 @@ video.df-wall {
   right: 10px;
   border-top: 1px solid var(--df-border);
   transition: opacity 120ms;
-}
-
-.df-date-group-header + .df-item-row::before {
-  display: none;
 }
 
 .df-item-row:hover {
@@ -1329,18 +1226,10 @@ video.df-wall {
   line-height: 1;
 }
 
-.df-item-body {
-  display: block;
-  min-width: 0;
-}
-
 .df-item-title {
   display: block;
-  font-family: var(--df-font-read);
   font-weight: 500;
-  font-size: 1em;
   line-height: 1.35;
-  color: var(--df-text);
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
@@ -1372,7 +1261,6 @@ video.df-wall {
    one starting with a stray dot. */
 #dumbify-root:is([data-layout="list"], [data-layout="table"]) .df-item-meta {
   flex-wrap: nowrap;
-  min-width: 0;
 }
 
 #dumbify-root:is([data-layout="list"], [data-layout="table"]) .df-item-meta > * {
@@ -1408,15 +1296,13 @@ video.df-wall {
 #dumbify-root[data-hide~="views"] .df-item-views,
 #dumbify-root[data-hide~="date"] .df-item-date,
 #dumbify-root[data-hide~="duration"] .df-item-duration:not(.df-item-live) {
-  display: none !important;
+  display: none;
 }
 
 /* No underline at all until hover: even a transparent one casts the clear panels' glow,
    which drew a dark bar under every channel name. */
 .df-item-channel-link {
-  cursor: pointer;
   border-radius: 3px;
-  text-decoration: none;
   text-underline-offset: 3px;
   transition: color 120ms;
 }
@@ -1457,15 +1343,6 @@ video.df-wall {
   text-transform: uppercase;
 }
 
-.df-item-live::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: df-pulse 1.8s ease-in-out infinite;
-}
-
 .df-live-badge {
   display: inline-flex;
   align-items: center;
@@ -1481,6 +1358,7 @@ video.df-wall {
   vertical-align: 0.15em;
 }
 
+.df-item-live::before,
 .df-live-badge::before {
   content: '';
   width: 6px;
@@ -1508,12 +1386,10 @@ video.df-wall {
   margin: 0 -10px;
   padding: 14px 10px 8px;
   background: var(--df-bar);
-  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   font-family: var(--df-font-ui);
   font-size: calc(var(--df-ui-size) * 0.9);
   font-weight: 600;
-  color: var(--df-text);
 }
 
 .df-group-count {
@@ -1654,7 +1530,6 @@ video.df-wall {
     margin: 0 -10px;
     padding: 8px 10px;
     background: var(--df-bar);
-    -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     font-family: var(--df-font-ui);
     font-size: calc(var(--df-ui-size) * 0.86);
@@ -1682,10 +1557,6 @@ video.df-wall {
   #dumbify-root[data-layout="table"] .df-table-head > :last-child {
     text-align: right;
     padding-right: 0;
-  }
-
-  #dumbify-root[data-layout="table"] .df-date-group-header ~ .df-table-head {
-    display: none;
   }
 
   #dumbify-root[data-layout="table"] .df-item-body,
@@ -1716,10 +1587,7 @@ video.df-wall {
     min-width: 0;
     padding-right: 12px;
     overflow: hidden;
-    white-space: nowrap;
     text-overflow: ellipsis;
-    font-family: var(--df-font-ui);
-    font-size: var(--df-ui-size);
     color: var(--df-text-2);
   }
 
@@ -1734,15 +1602,6 @@ video.df-wall {
 }
 
 /* ---- Shorts bundle (history) ---- */
-
-/* The summary is an .df-item-row, so it reads like any other history entry. */
-.df-shorts-summary {
-  list-style: none;
-}
-
-.df-shorts-summary::-webkit-details-marker {
-  display: none;
-}
 
 .df-shorts-arrow {
   display: grid;
@@ -1786,7 +1645,6 @@ video.df-wall {
 
 .df-shorts-icon {
   height: 1.15em;
-  width: auto;
   display: block;
 }
 
@@ -1811,10 +1669,6 @@ video.df-wall {
 
 #dumbify-root[data-layout="cards"] .df-shorts-items {
   margin-top: var(--df-gap);
-}
-
-#dumbify-root[data-layout="cards"] .df-shorts-items .df-item-row {
-  padding-left: 16px;
 }
 
 /* ---- Loading, empty ---- */
@@ -1857,8 +1711,7 @@ video.df-wall {
   to { background-position: -100% 0; }
 }
 
-.df-empty,
-.df-loading {
+.df-empty {
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
@@ -1931,7 +1784,6 @@ video.df-wall {
   width: 0.6em;
   height: 0.6em;
   color: var(--df-accent-text);
-  flex: none;
 }
 
 .df-channel-meta {
@@ -1962,7 +1814,6 @@ video.df-wall {
   max-width: 68ch;
   font-size: 0.85em;
   line-height: 1.7;
-  color: var(--df-text);
   white-space: pre-wrap;
 }
 
@@ -1985,9 +1836,7 @@ video.df-wall {
   margin: 0 -10px 10px;
   padding: 12px 10px;
   border-radius: var(--df-radius);
-  color: inherit;
   text-decoration: none;
-  cursor: pointer;
   transition: background-color 120ms;
 }
 
@@ -2005,7 +1854,6 @@ video.df-wall {
   align-items: center;
   gap: 6px;
   font-weight: 500;
-  font-size: 1em;
   line-height: 1.3;
 }
 
@@ -2072,11 +1920,6 @@ video.df-wall {
   margin-right: auto;
 }
 
-#dumbify-root[data-route="watch"][data-watch="theater"][data-width="full"] .df-watch-info,
-#dumbify-root[data-route="watch"][data-watch="theater"][data-width="full"] .df-watch-side {
-  max-width: none;
-}
-
 @media (min-width: 1100px) {
   #dumbify-root[data-route="watch"][data-watch="split"] #dumbify-content {
     max-width: 1560px;
@@ -2096,10 +1939,6 @@ video.df-wall {
     display: none;
   }
 
-  #dumbify-root[data-watch="split"] .df-watch-side > * + * {
-    margin-top: 20px;
-  }
-
   #dumbify-root[data-watch="split"] .df-watch-side {
     position: sticky;
     top: calc(var(--df-topbar-h) + 10px);
@@ -2109,14 +1948,13 @@ video.df-wall {
   }
 
   #dumbify-root[data-watch="split"] .df-watch-side .df-comments {
-    margin-top: 0;
+    margin-top: 20px;
     padding-top: 0;
     border-top: 0;
   }
 
-  /* After the playlist, say - and more specific than the reset just above. */
-  #dumbify-root[data-watch="split"] .df-watch-side > .df-comments:not(:first-child) {
-    margin-top: 20px;
+  #dumbify-root[data-watch="split"] .df-watch-side > :first-child {
+    margin-top: 0;
   }
 }
 
@@ -2129,10 +1967,6 @@ video.df-wall {
 
 .df-player-screen {
   position: relative;
-}
-
-.df-player-screen--native {
-  overflow: hidden;
 }
 
 .df-native-player,
@@ -2154,14 +1988,6 @@ video.df-wall {
   object-fit: contain;
 }
 
-.df-native-player:fullscreen,
-.df-native-player .html5-video-player:fullscreen {
-  width: 100vw !important;
-  height: 100vh !important;
-  max-width: none !important;
-  max-height: none !important;
-}
-
 .df-native-player:fullscreen video,
 .df-native-player .html5-video-player:fullscreen video {
   width: 100vw !important;
@@ -2181,7 +2007,6 @@ video.df-wall {
 
 .df-watch-title {
   margin: 22px 0 0;
-  font-family: var(--df-font-read);
   font-weight: var(--df-title-weight);
   font-size: 1.45em;
   line-height: 1.22;
@@ -2205,7 +2030,6 @@ video.df-wall {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  color: var(--df-text);
   font-weight: 600;
   text-decoration: none;
 }
@@ -2244,8 +2068,7 @@ video.df-wall {
   padding: 6px;
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius-lg);
-  background: var(--df-menu);
-  color: var(--df-text);
+  background: var(--df-surface);
   box-shadow: 0 4px 8px -2px var(--df-shadow), 0 16px 36px -8px var(--df-shadow);
   animation: df-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
   text-shadow: none;
@@ -2266,18 +2089,12 @@ video.df-wall {
   border: 0;
   border-radius: var(--df-radius);
   background: transparent;
-  color: var(--df-text);
   text-align: left;
   cursor: pointer;
 }
 
 .df-save-row:hover {
   background: var(--df-hover);
-}
-
-.df-save-row:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 
 .df-save-row-box {
@@ -2337,13 +2154,6 @@ video.df-wall {
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius);
   background: var(--df-surface);
-  color: var(--df-text);
-  outline: none;
-}
-
-.df-save-create-name:focus {
-  border-color: var(--df-accent);
-  box-shadow: 0 0 0 3px var(--df-accent-soft);
 }
 
 .df-save-create-actions {
@@ -2377,7 +2187,6 @@ video.df-wall {
   align-items: center;
   gap: 6px;
   padding: 10px 14px;
-  color: var(--df-text);
   font-weight: 600;
   cursor: pointer;
   list-style: none;
@@ -2419,7 +2228,6 @@ video.df-wall {
   font-family: var(--df-font-read);
   font-size: calc(var(--df-font-size) * 0.8);
   line-height: 1.7;
-  color: var(--df-text);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
@@ -2439,10 +2247,6 @@ video.df-wall {
   font-size: var(--df-ui-size);
 }
 
-#dumbify-root[data-watch="split"] .df-watch-side .df-playlist-panel:first-child {
-  margin-top: 0;
-}
-
 .df-playlist-header {
   position: sticky;
   top: 0;
@@ -2452,7 +2256,7 @@ video.df-wall {
   gap: 8px;
   padding: 12px 14px;
   border-bottom: 1px solid var(--df-border);
-  background: var(--df-menu);
+  background: var(--df-surface);
   font-weight: 600;
 }
 
@@ -2463,6 +2267,7 @@ video.df-wall {
 }
 
 .df-playlist-item {
+  text-decoration: none;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2547,7 +2352,6 @@ video.df-wall {
   margin: 0 0 14px;
   font-weight: 600;
   font-size: 1.08em;
-  color: var(--df-text);
 }
 
 .df-comment-composer {
@@ -2565,8 +2369,6 @@ video.df-wall {
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius);
   background: color-mix(in srgb, var(--df-surface) 70%, transparent);
-  color: var(--df-text);
-  outline: none;
   font-family: var(--df-font-read);
   font-size: calc(var(--df-font-size) * 0.78);
   line-height: 1.45;
@@ -2577,6 +2379,7 @@ video.df-wall {
   color: var(--df-text-3);
 }
 
+.df-save-create-name:focus,
 .df-comment-input:focus {
   border-color: var(--df-accent);
   box-shadow: 0 0 0 3px var(--df-accent-soft);
@@ -2612,7 +2415,6 @@ video.df-wall {
 
 .df-comment-author {
   font-weight: 600;
-  color: var(--df-text);
 }
 
 .df-comment-time {
@@ -2624,7 +2426,6 @@ video.df-wall {
   font-family: var(--df-font-read);
   font-size: calc(var(--df-font-size) * 0.78);
   line-height: 1.55;
-  color: var(--df-text);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
@@ -2638,7 +2439,8 @@ video.df-wall {
   margin-left: -8px;
 }
 
-.df-comment-action {
+.df-comment-action,
+.df-comment-replies-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2666,11 +2468,6 @@ video.df-wall {
   color: var(--df-accent-text);
 }
 
-.df-comment-action:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
 .df-comment-notice {
   margin-left: 6px;
   color: var(--df-text-2);
@@ -2685,20 +2482,11 @@ video.df-wall {
 }
 
 .df-comment-replies-toggle {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
   margin-top: 6px;
   margin-left: -8px;
-  height: 26px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--df-radius);
-  background: transparent;
   color: var(--df-accent-text);
   font-weight: 600;
-  font-size: 0.92em;
-  cursor: pointer;
 }
 
 .df-comment-replies-toggle:hover {
@@ -2760,7 +2548,6 @@ video.df-wall {
   font-weight: var(--df-title-weight);
   font-size: calc(var(--df-font-size) * 1.2);
   line-height: 1.3;
-  color: var(--df-text);
 }
 
 .df-404-detail {
