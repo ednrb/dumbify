@@ -1,35 +1,25 @@
-import type { NavigationState, Video, Channel, Route } from '../types'
-import type { Feature } from '../core/FeatureManager'
-import { content, renderNotFound, makeClickable, scroller, onAppearance, emptyState } from '../core/UIEngine'
-import { extractPageError, extractPageVideosWithContinuation, fetchContinuation, fetchSearchResults, fetchChannelPage, fetchChannelPlaylists, fetchUserPlaylists, fetchLikedPlaylist, fetchPlaylistPage, setChannelSubscription } from '../core/DataExtractor'
+import type { Feature, NavigationState, Video, Channel, Route } from '../types'
+import { content, renderNotFound, sheet, onAppearance, emptyState, showToast } from '../core/UIEngine'
+import { extractPageError, extractPageVideosWithContinuation, fetchFreshData, fetchBrowseContinuation, fetchSearchContinuation, fetchSearchResults, fetchChannelPage, fetchChannelPlaylists, fetchUserPlaylists, fetchPlaylistPage, setChannelSubscription } from '../core/DataExtractor'
 import type { SearchItem, PlaylistItem } from '../core/DataExtractor'
 import { navigateTo, linkTo } from '../core/PageManager'
 import { wantsNewTab } from '../core/links'
 import { h, avatar } from '../ui/dom'
 import { UI_LOCALE } from '../ui/routes'
-import { icon, type IconName } from '../ui/icons'
+import { icon, svg, type IconName } from '../ui/icons'
 import { setCrumbs } from './shell'
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
+const UNIT_DAYS: Record<string, number> = { second: 0, minute: 0, hour: 0, day: 1, week: 7, month: 30, year: 365 }
+
 function parseRelativeDate(text: string): number {
-  if (!text) return 0
-  const lower = text.toLowerCase()
-  const numMatch = lower.match(/(\d+)\s*(?:second|minute|hour|day|week|month|year)/)
-  const num = numMatch ? parseInt(numMatch[1], 10) : 0
-  if (/second|minute/.test(lower)) return 0
-  if (/hour/.test(lower)) return 0
-  if (/day/.test(lower)) return num <= 1 ? 1 : num
-  if (/week/.test(lower)) return num * 7
-  if (/month/.test(lower)) return num * 30
-  if (/year/.test(lower)) return num * 365
+  const m = text.toLowerCase().match(/(\d+)\s*(second|minute|hour|day|week|month|year)/)
+  if (m) return Number(m[1]) * UNIT_DAYS[m[2]]
+  if (/yesterday/i.test(text)) return 1
   // Absolute date like "Jan 1, 2026"
-  const parsed = new Date(text)
-  if (!isNaN(parsed.getTime())) {
-    const diff = (Date.now() - parsed.getTime()) / 86400000
-    return Math.max(0, Math.round(diff))
-  }
-  return 0
+  const parsed = new Date(text).getTime()
+  return Number.isNaN(parsed) ? 0 : Math.max(0, Math.round((Date.now() - parsed) / 86400000))
 }
 
 function dateBucket(published: string): string {
@@ -49,30 +39,22 @@ function dateBucket(published: string): string {
   return 'Older'
 }
 
-function groupVideosByDate(videos: Video[]): Map<string, Video[]> {
+function groupBy(videos: Video[], key: (v: Video) => string): Map<string, Video[]> {
   const groups = new Map<string, Video[]>()
-  const age = new Map<string, number>()
-  const order = ['Today', 'Yesterday', 'Past week', 'Past month']
   for (const v of videos) {
-    const bucket = dateBucket(v.published)
-    if (!groups.has(bucket)) groups.set(bucket, [])
-    groups.get(bucket)!.push(v)
-    const days = parseRelativeDate(v.published)
-    age.set(bucket, Math.min(age.get(bucket) ?? Infinity, days))
+    const k = key(v)
+    if (!groups.has(k)) groups.set(k, [])
+    groups.get(k)!.push(v)
   }
-  // Named buckets first, then the older ones newest-first. They used to sort
-  // alphabetically, which put April ahead of March whatever the year.
-  const sorted = new Map<string, Video[]>()
-  for (const key of order) {
-    if (groups.has(key)) sorted.set(key, groups.get(key)!)
-  }
-  const remaining = [...groups.keys()]
-    .filter((k) => !order.includes(k) && k !== 'Unknown' && k !== 'Older')
-    .sort((a, b) => (age.get(a) ?? 0) - (age.get(b) ?? 0))
-  for (const key of remaining) sorted.set(key, groups.get(key)!)
-  if (groups.has('Older')) sorted.set('Older', groups.get('Older')!)
-  if (groups.has('Unknown')) sorted.set('Unknown', groups.get('Unknown')!)
-  return sorted
+  return groups
+}
+
+// Named buckets first, then the months newest-first, then what has no usable date.
+function groupVideosByDate(videos: Video[]): [string, Video[]][] {
+  const rank = (k: string) => ({ Today: 0, Yesterday: 1, 'Past week': 2, 'Past month': 3, Older: 5, Unknown: 6 })[k] ?? 4
+  const age = (vs: Video[]) => Math.min(...vs.map((v) => parseRelativeDate(v.published)))
+  return [...groupBy(videos, (v) => dateBucket(v.published))]
+    .sort(([a, x], [b, y]) => rank(a) - rank(b) || age(x) - age(y))
 }
 
 function greeting(now = new Date()): string {
@@ -127,65 +109,39 @@ const EMPTY_COPY: Partial<Record<Route, [IconName, string, string]>> = {
   history: ['history', 'No watch history yet', 'Videos you watch will show up here.'],
   'watch-later': ['clock', 'Nothing saved for later', 'Use Save on any video to add it here.'],
   liked: ['thumb', 'No liked videos', 'Videos you like will show up here.'],
-  playlists: ['playlists', 'No playlists yet', ''],
   playlist: ['playlists', 'This playlist is empty', ''],
   search: ['search', 'No results', 'Try different words.'],
   channel: ['film', 'No videos', 'This channel hasn’t posted anything here.'],
 }
 
-// Subscriptions is the only feed with a working toolbar - its options are wired to a
-// real filter. History and Watch Later had one too, but nothing ever read the selected
-// value, so they were labels that looked like controls.
-const TOOLBAR_OPTIONS: Partial<Record<Route, string[]>> = {
-  subscriptions: ['All', 'Today', 'Yesterday', 'Past week', 'Past month', 'By creator'],
-}
+const SUBSCRIPTION_FILTERS = ['All', 'Today', 'Yesterday', 'Past week', 'Past month', 'By creator']
 
 function renderPageHead(nav: NavigationState) {
   const info = pageInfo(nav)
   if (!info) return
-  content!.appendChild(h('header', { class: 'df-page-head', id: 'df-page-head' },
+  content.appendChild(h('header', { class: 'df-page-head' },
     h('div', { class: 'df-page-head-body' },
       h('div', { class: 'df-page-icon', 'aria-hidden': 'true' }, icon(info.icon)),
       h('h1', { class: 'df-page-title', text: info.title }),
-      info.sub ? h('p', { class: 'df-page-sub', text: info.sub }) : h('p', { class: 'df-page-sub', hidden: true }),
+      info.sub ? h('p', { class: 'df-page-sub', text: info.sub }) : null,
     ),
   ))
 }
 
-function updatePageHead(overrides: { title?: string; sub?: string }) {
-  const head = document.getElementById('df-page-head')
-  if (!head) return
-  const title = head.querySelector('.df-page-title')
-  if (title && overrides.title) title.textContent = overrides.title
-  const sub = head.querySelector<HTMLElement>('.df-page-sub')
-  if (sub && overrides.sub !== undefined) {
-    sub.textContent = overrides.sub
-    sub.hidden = !overrides.sub
-  }
-}
-
-function renderToolbar(route: Route, onOption?: (option: string) => void): HTMLElement | null {
-  const options = TOOLBAR_OPTIONS[route]
-  if (!options) return null
-
+function renderFilterBar(onOption: (option: string) => void): HTMLElement {
   const bar = h('div', { class: 'df-toolbar', role: 'toolbar', 'aria-label': 'Filter' })
-  options.forEach((o, i) => {
-    const chip = h('span', { class: i === 0 ? 'df-chip df-active' : 'df-chip', text: o, 'aria-pressed': String(i === 0) })
-    if (onOption) {
-      makeClickable(chip, () => {
-        bar.querySelectorAll('.df-chip').forEach((el) => {
-          el.classList.remove('df-active')
-          el.setAttribute('aria-pressed', 'false')
-        })
-        chip.classList.add('df-active')
-        chip.setAttribute('aria-pressed', 'true')
-        onOption(o)
+  SUBSCRIPTION_FILTERS.forEach((o, i) => {
+    const chip = h('button', { type: 'button', class: i === 0 ? 'df-chip df-active' : 'df-chip', text: o, 'aria-pressed': String(i === 0) })
+    chip.addEventListener('click', () => {
+      bar.querySelectorAll('.df-chip').forEach((el) => {
+        el.classList.toggle('df-active', el === chip)
+        el.setAttribute('aria-pressed', String(el === chip))
       })
-    }
+      onOption(o)
+    })
     bar.appendChild(chip)
   })
-
-  content!.appendChild(bar)
+  content.appendChild(bar)
   return bar
 }
 
@@ -286,52 +242,26 @@ function dateGroup(label: string): { group: HTMLElement; count: HTMLElement } {
   return { group, count }
 }
 
-function channelMeta(ch: Channel): string {
-  return [ch.subscribers, ch.videoCount].filter(Boolean).join(' · ')
-}
-
-function channelName(ch: Channel, className: string): HTMLElement {
-  const name = h('span', { class: className, text: ch.name })
-  if (ch.verified) {
-    name.append(icon('verified', 'df-icon df-verified'), h('span', { class: 'df-sr-only', text: 'Verified' }))
-  }
-  return name
+function withVerified<T extends HTMLElement>(el: T, ch: Channel): T {
+  if (ch.verified) el.append(icon('verified', 'df-icon df-verified'), h('span', { class: 'df-sr-only', text: 'Verified' }))
+  return el
 }
 
 function renderChannelCard(ch: Channel, banner = false): HTMLElement {
   const card = h('a', { class: banner ? 'df-channel-card df-channel-banner' : 'df-channel-card' })
   linkTo(card, `/channel/${ch.id}`)
   const body = h('span', { class: 'df-channel-card-body' },
-    channelName(ch, 'df-channel-card-name'),
-    h('span', { class: 'df-channel-card-meta', text: channelMeta(ch) || 'Channel' }),
+    withVerified(h('span', { class: 'df-channel-card-name', text: ch.name }), ch),
+    h('span', { class: 'df-channel-card-meta', text: [ch.subscribers, ch.videoCount].filter(Boolean).join(' · ') || 'Channel' }),
   )
   if (ch.description) body.appendChild(h('span', { class: 'df-channel-card-desc', text: ch.description }))
   card.append(avatar(ch.name), body, icon('chevron'))
   return card
 }
 
-function renderChannelBanner(ch: Channel, before?: HTMLElement) {
-  const banner = renderChannelCard(ch, true)
-  if (before && before.parentNode) before.parentNode.insertBefore(banner, before)
-  else content!.appendChild(banner)
-}
-
-// Clicking the real native subscribe control (directly, or via a fully-simulated
-// pointerdown/pointerup/click sequence) reliably opens YouTube's own UI but never
-// actually performs the subscribe/unsubscribe mutation - confirmed independently
-// against real youtube.com in a separate, un-extended browser. That combination (a
-// synthetic gesture can open menus, but not trigger the account mutation) points at
-// something no amount of event simulation can satisfy: the browser's native
-// user-activation state, which only real hardware input can set and which
-// dispatchEvent()/.click() never do. So instead of clicking anything, call the same
-// InnerTube endpoint the native button calls directly - the same authenticated-POST
-// technique already used elsewhere in this codebase for posting comments - using
-// subscribeEndpoint/unsubscribeEndpoint params extracted from the channel page's own
-// data (DataExtractor.extractSubscriptionInfo). This is how Dumbify's subscribe
-// feature originally worked before being replaced with DOM-clicking; that replacement
-// was because param extraction was unreliable, not because the API call failed, so the
-// path forward is fixing extraction (already done - see extractSubscriptionInfo's
-// comment) rather than continuing to chase click simulation.
+// YouTube's own subscribe control ignores synthetic clicks (they carry no user
+// activation), so subscribing calls the InnerTube endpoint that control calls, with the
+// params from the channel page's own data.
 function setSubUi(btn: HTMLButtonElement, subscribed: boolean, name: string) {
   btn.classList.toggle('df-on', subscribed)
   btn.classList.toggle('df-btn-primary', !subscribed)
@@ -340,20 +270,9 @@ function setSubUi(btn: HTMLButtonElement, subscribed: boolean, name: string) {
   btn.title = subscribed ? 'Click to unsubscribe' : ''
 }
 
-interface SubUiState {
-  subscribed: boolean
-  subParams: string
-  unsubParams: string
-}
-
-// The channel JSON's subscribeState.subscribed flags aren't reliable live-state
-// signals (see DataExtractor.extractSubscriptionInfo's comment - confirmed live that
-// both button-content variants carry the same state key but disagree on the boolean,
-// meaning they're static per-variant template defaults). The one place that DOES
-// reflect real current state is the actual rendered header control: it wraps a
-// <yt-subscribe-button-view-model> only when subscribed (confirmed live), and a bare
-// button with aria-label "Subscribe" when not. This is read-only - never clicked - so
-// none of the user-activation concerns that sank the click-based approach apply here.
+// The channel JSON's subscribeState flags are per-variant template defaults, not the live
+// state. YouTube's rendered header does show it: a <yt-subscribe-button-view-model> only
+// when subscribed, a bare "Subscribe" button when not.
 const SUBSCRIBED_HEADER_SELECTOR = [
   'yt-page-header-view-model yt-subscribe-button-view-model',
   'ytd-c4-tabbed-header-renderer yt-subscribe-button-view-model',
@@ -372,49 +291,40 @@ function detectRealSubscribedState(): boolean | null {
   return null
 }
 
-// Polls briefly for the real header to render (it's the underlying YouTube page,
-// which loads independently of Dumbify's own fetch), then applies whichever state it
-// finds. Never clicks anything - purely a one-time read to correct the initial label.
-function applyRealSubscribedState(btn: HTMLButtonElement, state: SubUiState, name: string) {
+let headerPoll = 0
+
+// Waits for YouTube's own header to render, then corrects the initial label from it.
+function applyRealSubscribedState(btn: HTMLButtonElement, ch: Channel) {
   let tries = 0
-  const poll = window.setInterval(() => {
-    tries++
+  window.clearInterval(headerPoll)
+  headerPoll = window.setInterval(() => {
     const real = detectRealSubscribedState()
     if (real !== null) {
-      window.clearInterval(poll)
-      state.subscribed = real
-      setSubUi(btn, real, name)
-    } else if (tries >= 15) {
-      window.clearInterval(poll)
-      console.warn('[Dumbify] could not detect real subscribed state from header; leaving initial guess')
+      ch.subscribed = real
+      setSubUi(btn, real, ch.name)
     }
+    if (real !== null || ++tries >= 15) window.clearInterval(headerPoll)
   }, 200)
 }
 
-async function handleSubscribeClick(btn: HTMLButtonElement, ch: Channel, state: SubUiState) {
-  const wantSubscribe = !state.subscribed
-  const params = wantSubscribe ? state.subParams : state.unsubParams
-  if (!params) {
-    console.warn(
-      `[Dumbify] no ${wantSubscribe ? 'subscribe' : 'unsubscribe'} params extracted for channel ${ch.id}; cannot ${wantSubscribe ? 'subscribe' : 'unsubscribe'} (not signed in, or YouTube's data shape changed)`
-    )
-    btn.replaceChildren('Sign in to subscribe')
-    window.setTimeout(() => setSubUi(btn, state.subscribed, ch.name), 1500)
-    return
-  }
+async function handleSubscribeClick(btn: HTMLButtonElement, ch: Channel) {
+  // From here on YouTube's header, which never hears about this change, is out of date.
+  window.clearInterval(headerPoll)
+  const want = !ch.subscribed
+  const params = want ? ch.subParams : ch.unsubParams
   btn.disabled = true
-  setSubUi(btn, wantSubscribe, ch.name)
-  const ok = await setChannelSubscription(ch.id, wantSubscribe, params)
+  setSubUi(btn, want, ch.name)
+  const ok = !!params && await setChannelSubscription(ch.id, want, params)
   btn.disabled = false
   if (ok) {
-    state.subscribed = wantSubscribe
+    ch.subscribed = want
   } else {
-    console.warn(`[Dumbify] ${wantSubscribe ? 'subscribe' : 'unsubscribe'} request failed for channel ${ch.id}`)
-    setSubUi(btn, state.subscribed, ch.name)
+    setSubUi(btn, !want, ch.name)
+    showToast(`Couldn’t ${want ? 'subscribe to' : 'unsubscribe from'} ${ch.name}`)
   }
 }
 
-function renderChannelHead(ch: Channel, videos: Video[], before?: HTMLElement) {
+function renderChannelHead(ch: Channel, videos: Video[], before: HTMLElement) {
   const head = h('header', { class: 'df-channel-head' })
   head.appendChild(avatar(ch.name))
 
@@ -424,103 +334,48 @@ function renderChannelHead(ch: Channel, videos: Video[], before?: HTMLElement) {
   const count = ch.videoCount || (videos.length ? `${videos.length}+ videos` : '')
   const meta = [handleName ? `@${handleName}` : '', ch.subscribers, count].filter(Boolean).join(' · ')
 
-  const title = h('h1', { class: 'df-page-title' }, ch.name)
-  if (ch.verified) title.append(icon('verified', 'df-icon df-verified'), h('span', { class: 'df-sr-only', text: 'Verified' }))
-
-  const body = h('div', { class: 'df-channel-head-body' }, title)
+  const body = h('div', { class: 'df-channel-head-body' }, withVerified(h('h1', { class: 'df-page-title', text: ch.name }), ch))
   if (meta) body.appendChild(h('div', { class: 'df-channel-meta', text: meta }))
   if (ch.description) body.appendChild(h('p', { class: 'df-channel-desc', text: ch.description }))
   head.appendChild(body)
 
   if (ch.id) {
     const subBtn = h('button', { class: 'df-btn', type: 'button' })
-    const subState: SubUiState = {
-      subscribed: ch.subscribed === true,
-      subParams: ch.subParams ?? '',
-      unsubParams: ch.unsubParams ?? '',
-    }
-    setSubUi(subBtn, subState.subscribed, ch.name)
-    subBtn.onclick = () => handleSubscribeClick(subBtn, ch, subState)
+    setSubUi(subBtn, !!ch.subscribed, ch.name)
+    subBtn.onclick = () => handleSubscribeClick(subBtn, ch)
     head.appendChild(h('div', { class: 'df-page-aside' }, subBtn))
-    applyRealSubscribedState(subBtn, subState, ch.name)
+    applyRealSubscribedState(subBtn, ch)
   }
 
-  if (before && before.parentNode) before.parentNode.insertBefore(head, before)
-  else content!.appendChild(head)
+  before.before(head)
 }
 
 function parseViews(v: string): number {
-  const m = v.replace(/,/g, '').match(/([\d.]+)\s*([KMB])?\s*(?:views?)?/i)
+  // "1,234" and "45.248" group thousands; "3,4 Mio." is a decimal.
+  const m = v.replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.').match(/([\d.]+)\s*([KMB])?/i)
   if (!m) return 0
-  const n = parseFloat(m[1])
-  if (Number.isNaN(n)) return 0
-  const mult = m[2]?.toUpperCase() === 'K' ? 1e3 : m[2]?.toUpperCase() === 'M' ? 1e6 : m[2]?.toUpperCase() === 'B' ? 1e9 : 1
-  return n * mult
+  return (parseFloat(m[1]) || 0) * ({ K: 1e3, M: 1e6, B: 1e9 }[m[2]?.toUpperCase() ?? ''] ?? 1)
 }
 
-// History interleaves whole Shorts shelves with regular videos, and YouTube collapses
-// each shelf into one row. We listed every Short individually, so an afternoon of them
-// buried the video you actually wanted. Each run of consecutive Shorts becomes one
-// <details> that reads as an ordinary row - native disclosure, no JS state to keep,
-// collapsed by default.
-// The Shorts glyph, drawn rather than fetched: an <img> cannot take the reading
-// colour, and this has to be whatever ink the page is set to.
-//
-// Two identical capsules, both tilted 30 degrees and stacked with an overlap, are what
-// make this read as Shorts. A single rounded rectangle - the first attempt - just read
-// as a play button in a box.
-//
-// The arrow is a mask rather than an evenodd hole in the same path, because the two
-// capsules overlap: an evenodd hole cancels itself out exactly where they cross, which
-// is where the arrow sits.
+// Two capsules tilted 30 degrees and overlapping are what make this read as Shorts. The
+// arrow is a mask, not an evenodd hole, because a hole cancels out where the two cross.
 const SHORTS_CAPSULE =
   'M-3.55 -4.7L3.55 -4.7A4.7 4.7 0 0 1 3.55 4.7L-3.55 4.7A4.7 4.7 0 0 1 -3.55 -4.7Z'
-
-// Cropped to the glyph, so the mark needs no centring of its own inside the box.
-const SHORTS_VIEWBOX = { x: 1.73, y: 0.93, w: 16.55, h: 22.15 }
 
 // A page can hold several bundles and every mask needs its own id.
 let shortsIconSeq = 0
 
-function shortsIcon(): SVGSVGElement {
-  const NS = 'http://www.w3.org/2000/svg'
-  const { x, y, w, h: height } = SHORTS_VIEWBOX
-  const maskId = `df-shorts-mask-${++shortsIconSeq}`
-
-  const svg = document.createElementNS(NS, 'svg')
-  svg.setAttribute('class', 'df-shorts-icon')
-  svg.setAttribute('viewBox', `${x} ${y} ${w} ${height}`)
-  svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('focusable', 'false')
-
-  const mask = document.createElementNS(NS, 'mask')
-  mask.setAttribute('id', maskId)
-  const lit = document.createElementNS(NS, 'rect')
-  lit.setAttribute('x', String(x))
-  lit.setAttribute('y', String(y))
-  lit.setAttribute('width', String(w))
-  lit.setAttribute('height', String(height))
-  lit.setAttribute('fill', '#fff')
-  const arrow = document.createElementNS(NS, 'path')
-  arrow.setAttribute('d', 'M6.9 7.7L6.9 16.3L13.7 12Z')
-  arrow.setAttribute('fill', '#000')
-  mask.appendChild(lit)
-  mask.appendChild(arrow)
-  svg.appendChild(mask)
-
-  const body = document.createElementNS(NS, 'g')
-  body.setAttribute('mask', `url(#${maskId})`)
-  body.setAttribute('fill', 'currentColor')
-  for (const at of ['translate(10.5,7.4) rotate(-30)', 'translate(9.5,16.6) rotate(-30)']) {
-    const cap = document.createElementNS(NS, 'path')
-    cap.setAttribute('transform', at)
-    cap.setAttribute('d', SHORTS_CAPSULE)
-    body.appendChild(cap)
-  }
-  svg.appendChild(body)
-  return svg
+function shortsIcon(): SVGElement {
+  const id = `df-shorts-mask-${++shortsIconSeq}`
+  const box = { x: '1.73', y: '0.93', width: '16.55', height: '22.15' }
+  return svg('svg', { class: 'df-shorts-icon', viewBox: Object.values(box).join(' '), 'aria-hidden': 'true', focusable: 'false' },
+    svg('mask', { id }, svg('rect', { ...box, fill: '#fff' }), svg('path', { d: 'M6.9 7.7L6.9 16.3L13.7 12Z', fill: '#000' })),
+    svg('g', { mask: `url(#${id})`, fill: 'currentColor' },
+      ...['translate(10.5,7.4) rotate(-30)', 'translate(9.5,16.6) rotate(-30)']
+        .map((transform) => svg('path', { transform, d: SHORTS_CAPSULE }))))
 }
 
+// History interleaves Shorts with regular videos; each run of them folds into one row.
 function shortsBundle(): HTMLElement {
   const summary = h('summary', { class: 'df-item-row df-shorts-summary' },
     h('span', { class: 'df-item-number' }, shortsIcon()),
@@ -538,16 +393,11 @@ function updateShortsCount(box: HTMLElement) {
   box.querySelector('.df-shorts-count')!.textContent = n === 1 ? '1 short' : `${n} shorts`
 }
 
-let feedCancelled = false
-let scrollBinding: { el: HTMLElement; fn: () => void } | null = null
-let unsubAppearance: (() => void) | null = null
+let stopFeed: (() => void) | null = null
 
 export const homeFeedFeature: Feature = {
-  id: 'home-feed',
-
   mount(nav: NavigationState) {
-    feedCancelled = false
-    content!.replaceChildren()
+    content.replaceChildren()
 
     // A page that genuinely doesn't exist gets the 404. A real YouTube page this
     // extension simply has no view for (trending, gaming, account) goes home.
@@ -562,59 +412,61 @@ export const homeFeedFeature: Feature = {
     }
 
     renderPageHead(nav)
-    const toolbar = renderToolbar(nav.route, nav.route === 'subscriptions' ? (option) => {
+    const toolbar = nav.route === 'subscriptions' ? renderFilterBar((option) => {
       subscriptionsFilter = option
-      updateCreatorSelect()
       if (allSubscriptions.length) renderSubscriptionList()
-    } : undefined)
+      fillWindow()
+    }) : null
 
     const showsVideos = nav.route !== 'playlists'
     const head = tableHead()
     head.hidden = !showsVideos
     const list = h('div', { id: 'df-feed', class: 'df-item-list', 'aria-busy': 'true' })
     list.appendChild(skeletonRows())
-    content!.append(head, list)
+    content.append(head, list)
 
     let continuationToken: string | null = null
+    let cancelled = false
     let loadingMore = false
     let feedExhausted = false
     let initialLoadDone = false
     const videoIds = new Set<string>()
     const channelIds = new Set<string>()
-    // Separate from videoIds, which rerenderChannelList() clears on every tab switch -
-    // this one must stay stable so scroll-loaded videos aren't re-added to channelVideos twice.
-    const channelVideoIds = new Set<string>()
     let featuredChannelId: string | null = null
-    let channelVideos: Video[] = []
+    const channelVideos: Video[] = []
     let aboutEl: HTMLElement | null = null
     let tabsEl: HTMLElement | null = null
     let currentTab = 'videos'
-    let playlists: PlaylistItem[] | null = null
-    let playlistsLoading = false
+    let playlists: Promise<PlaylistItem[]> | null = null
     let historyBucket: string | null = null
     let historyGroup: HTMLElement | null = null
     let historyCount: HTMLElement | null = null
     let historyGroupSize = 0
     let subscriptionsFilter: string = 'All'
-    let allSubscriptions: Video[] = []
+    const allSubscriptions: Video[] = []
     let creatorSelect: HTMLSelectElement | null = null
 
-    const sc = scroller()
+    const sc = sheet
     const nearEnd = () => sc.scrollHeight - sc.scrollTop - sc.clientHeight < 800
 
     const onScroll = () => {
-      if (loadingMore || feedExhausted || !initialLoadDone) return
-      if (currentTab === 'about' || currentTab === 'playlists') return
+      if (cancelled || loadingMore || feedExhausted || !initialLoadDone) return
+      if (currentTab === 'about' || currentTab === 'playlists' || pastRange()) return
       if (nearEnd()) loadMore()
+    }
+
+    // Newest first: once the feed is older than the chosen range, no later page adds to it.
+    const pastRange = () => {
+      const range = SUBSCRIPTION_FILTERS.indexOf(subscriptionsFilter)
+      if (range < 1 || range > 4) return false
+      const oldest = SUBSCRIPTION_FILTERS.indexOf(dateBucket(allSubscriptions.filter((v) => v.published).pop()?.published ?? ''))
+      return oldest === -1 || oldest > range
     }
 
     // Scrolling is what asks for more, so a first page too short to scroll never asked:
     // on a tall window, or in the card layout, the feed simply stopped. Keep loading
     // until the page is taller than the window or the feed runs out.
-    const fillWindow = () => {
-      if (feedCancelled) return
-      requestAnimationFrame(onScroll)
-    }
+    const fillWindow = () => { requestAnimationFrame(onScroll) }
 
     function finishLoading() {
       list.removeAttribute('aria-busy')
@@ -657,10 +509,7 @@ export const homeFeedFeature: Feature = {
     function renderSubscriptionGroup(into: ParentNode, header: string, videos: Video[]) {
       const { group, count } = dateGroup(header)
       count.textContent = String(videos.length)
-      videos.forEach((v) => {
-        videoIds.add(v.id)
-        group.appendChild(renderVideo(v))
-      })
+      group.append(...videos.map(renderVideo))
       into.appendChild(group)
     }
 
@@ -668,18 +517,10 @@ export const homeFeedFeature: Feature = {
     // existing bucket. Building into a fragment keeps that one insertion rather than
     // N appends against a live list.
     function renderSubscriptionList() {
-      if (feedCancelled) return
       const frag = document.createDocumentFragment()
-      videoIds.clear()
       updateCreatorSelect()
       if (subscriptionsFilter === 'By creator') {
-        const byCreator = new Map<string, Video[]>()
-        for (const v of allSubscriptions) {
-          const key = v.channel || 'Unknown'
-          if (!byCreator.has(key)) byCreator.set(key, [])
-          byCreator.get(key)!.push(v)
-        }
-        const sorted = [...byCreator.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+        const sorted = [...groupBy(allSubscriptions, (v) => v.channel || 'Unknown')].sort((a, b) => a[0].localeCompare(b[0]))
         for (const [channel, videos] of sorted) {
           renderSubscriptionGroup(frag, channel, videos)
         }
@@ -729,37 +570,28 @@ export const homeFeedFeature: Feature = {
     // Returns how many items were actually new, so loadMore can tell real progress
     // from a page that only repeated what we already have.
     function appendVideos(videos: Video[]): number {
-      if (feedCancelled) return 0
       finishLoading()
       if (list.querySelector('.df-empty')) list.replaceChildren()
-      const playlistContext = (nav.route === 'playlist' || nav.route === 'liked' || nav.route === 'watch-later')
-        ? nav.searchParams.get('list') : null
       const newVids = videos.filter((v) => !videoIds.has(v.id))
+      newVids.forEach((v) => videoIds.add(v.id))
       if (nav.route === 'subscriptions') {
-        allSubscriptions = allSubscriptions.concat(newVids)
+        allSubscriptions.push(...newVids)
         renderSubscriptionList()
+      } else if (nav.route === 'history') {
+        newVids.forEach(appendHistoryVideo)
       } else {
-        const frag = document.createDocumentFragment()
-        newVids.forEach((v) => {
-          videoIds.add(v.id)
-          if (playlistContext && !v.url.includes('list=')) {
-            v = { ...v, url: `${v.url}&list=${playlistContext}` }
-          }
-          if (nav.route === 'history') { appendHistoryVideo(v); return }
-          frag.appendChild(renderVideo(v))
-        })
-        list.appendChild(frag)
-      }
-      if (nav.route === 'channel') {
-        const newForChannel = videos.filter((v) => !channelVideoIds.has(v.id))
-        newForChannel.forEach((v) => channelVideoIds.add(v.id))
-        channelVideos = channelVideos.concat(newForChannel)
+        if (nav.route === 'channel') channelVideos.push(...newVids)
+        if (currentTab === 'popular') rerenderChannelList()
+        else if (currentTab === 'videos') {
+          // Only the playlist routes have an id here: a video opened from one keeps its place in it.
+          list.append(...newVids.map((v) => renderVideo(
+            nav.playlistId && !v.url.includes('list=') ? { ...v, url: `${v.url}&list=${nav.playlistId}` } : v)))
+        }
       }
       return newVids.length
     }
 
     function appendSearchItems(items: SearchItem[]): number {
-      if (feedCancelled) return 0
       finishLoading()
       if (list.querySelector('.df-empty')) list.replaceChildren()
       const channels: Channel[] = []
@@ -781,47 +613,26 @@ export const homeFeedFeature: Feature = {
       return channels.length + videos.length
     }
 
-    function rerenderChannelList(sorted: Video[]) {
-      if (feedCancelled) return
-      videoIds.clear()
-      const frag = document.createDocumentFragment()
-      for (const v of sorted) {
-        if (videoIds.has(v.id)) continue
-        videoIds.add(v.id)
-        frag.appendChild(renderVideo(v))
-      }
-      list.replaceChildren(frag)
-      if (!sorted.length && initialLoadDone) showEmpty()
+    function rerenderChannelList() {
+      const shown = currentTab === 'popular'
+        ? [...channelVideos].sort((a, b) => parseViews(b.views) - parseViews(a.views))
+        : channelVideos
+      if (shown.length) list.replaceChildren(...shown.map(renderVideo))
+      else showEmpty()
     }
 
     function renderPlaylists(items: PlaylistItem[]) {
-      if (feedCancelled) return
       finishLoading()
-      list.replaceChildren()
-      if (!items.length) {
-        list.appendChild(emptyState('playlists', 'No playlists to show', ''))
-        return
-      }
-      items.forEach((p) => list.appendChild(renderPlaylistRow(p)))
+      list.replaceChildren(...items.length
+        ? items.map(renderPlaylistRow)
+        : [emptyState('playlists', 'No playlists to show')])
     }
 
-    function loadPlaylists() {
-      if (playlists) { renderPlaylists(playlists); return }
-      if (playlistsLoading) return
-      playlistsLoading = true
+    async function loadPlaylists() {
       list.replaceChildren(skeletonRows(5))
-      fetchChannelPlaylists(nav.channelId ?? '')
-        .then((result) => {
-          playlistsLoading = false
-          if (feedCancelled || currentTab !== 'playlists') return
-          playlists = result
-          renderPlaylists(result)
-        })
-        .catch(() => {
-          playlistsLoading = false
-          if (feedCancelled || currentTab !== 'playlists') return
-          renderPlaylists([])
-        })
+      playlists ??= fetchChannelPlaylists(nav.channelId ?? '').catch(() => [])
+      const items = await playlists
+      if (!cancelled && currentTab === 'playlists') renderPlaylists(items)
     }
 
     function setTab(tab: string) {
@@ -834,8 +645,7 @@ export const homeFeedFeature: Feature = {
       if (aboutEl) aboutEl.hidden = tab !== 'about'
       list.hidden = tab === 'about'
       head.hidden = tab === 'about' || tab === 'playlists'
-      if (tab === 'popular') rerenderChannelList([...channelVideos].sort((a, b) => parseViews(b.views) - parseViews(a.views)))
-      if (tab === 'videos') rerenderChannelList(channelVideos)
+      if (tab === 'popular' || tab === 'videos') rerenderChannelList()
       if (tab === 'playlists') loadPlaylists()
     }
 
@@ -843,13 +653,11 @@ export const homeFeedFeature: Feature = {
       tabsEl = h('div', { class: 'df-tabs', role: 'tablist', 'aria-label': 'Channel sections' })
       const tabs: [string, string][] = [['videos', 'Videos'], ['popular', 'Popular'], ['playlists', 'Playlists'], ['about', 'About']]
       tabs.forEach(([id, label], i) => {
-        const tab = h('span', { class: i === 0 ? 'df-tab df-active' : 'df-tab', 'data-tab': id, text: label })
-        makeClickable(tab, () => setTab(id))
-        tab.setAttribute('role', 'tab')
-        tab.setAttribute('aria-selected', String(i === 0))
+        const tab = h('button', { type: 'button', role: 'tab', class: i === 0 ? 'df-tab df-active' : 'df-tab', 'data-tab': id, 'aria-selected': String(i === 0), text: label })
+        tab.addEventListener('click', () => setTab(id))
         tabsEl!.appendChild(tab)
       })
-      before.parentNode?.insertBefore(tabsEl, before)
+      before.before(tabsEl)
     }
 
     function renderChannelAbout(ch: Channel, before: HTMLElement) {
@@ -863,11 +671,10 @@ export const homeFeedFeature: Feature = {
         })
         aboutEl.appendChild(h('div', { class: 'df-channel-about-links' }, link))
       }
-      before.parentNode?.insertBefore(aboutEl, before)
+      before.before(aboutEl)
     }
 
     function showEmpty() {
-      if (feedCancelled) return
       finishLoading()
       const [iconName, title, detail] = EMPTY_COPY[nav.route] ?? ['film', 'No videos to show', '']
       const text = nav.route === 'search' && nav.searchQuery ? `Nothing matched “${nav.searchQuery}”. Try different words.` : detail
@@ -875,18 +682,15 @@ export const homeFeedFeature: Feature = {
     }
 
     async function loadMore() {
-      if (loadingMore || feedCancelled || feedExhausted) return
       loadingMore = true
       let added = 0
       try {
-        const result = await fetchContinuation(continuationToken || '', nav.route, nav.searchQuery ?? '', nav.channelId ?? '')
-        if (feedCancelled) return
+        const result = nav.route === 'search'
+          ? await fetchSearchContinuation(continuationToken!)
+          : await fetchBrowseContinuation(continuationToken!)
+        if (cancelled) return
         continuationToken = result.token
-        if (nav.route === 'search' && result.items?.length) {
-          added = appendSearchItems(result.items)
-        } else if (result.videos.length) {
-          added = appendVideos(result.videos)
-        }
+        added = 'items' in result ? appendSearchItems(result.items) : appendVideos(result.videos)
         // A fetch that yields nothing new means we are at the end of what this route
         // can page through. Stop, rather than letting the unchanged page height keep
         // the bottom-of-feed check true and refetch on every further scroll event.
@@ -895,6 +699,12 @@ export const homeFeedFeature: Feature = {
         loadingMore = false
       }
       if (added > 0) fillWindow()
+    }
+
+    function finishFirstPage() {
+      initialLoadDone = true
+      feedExhausted = !continuationToken
+      fillWindow()
     }
 
     async function doLoad() {
@@ -907,18 +717,17 @@ export const homeFeedFeature: Feature = {
         const result = await fetchSearchResults(nav.searchQuery ?? '')
         videos = result.videos
         continuationToken = result.continuation
-        if (feedCancelled) return
+        if (cancelled) return
         featuredChannelId = result.channels[0]?.id ?? null
-        if (featuredChannelId) renderChannelBanner(result.channels[0], head)
+        if (featuredChannelId) head.before(renderChannelCard(result.channels[0], true))
         if (result.items?.length) {
           appendSearchItems(result.items)
-          initialLoadDone = true
-          fillWindow()
+          finishFirstPage()
           return
         }
       } else if (nav.route === 'channel') {
         const result = await fetchChannelPage(nav.channelId ?? '')
-        if (feedCancelled) return
+        if (cancelled) return
         const channelName = result.channel?.name || result.videos[0]?.channel || 'Channel'
         const channel = result.channel ?? {
           id: nav.channelId ?? '',
@@ -936,36 +745,29 @@ export const homeFeedFeature: Feature = {
         renderChannelAbout(channel, head)
         videos = result.videos
         continuationToken = result.continuation
-      } else if (nav.route === 'liked') {
-        const result = await fetchLikedPlaylist()
-        if (feedCancelled) return
-        videos = result.videos
-        continuationToken = result.token
       } else if (nav.route === 'playlists') {
         const items = await fetchUserPlaylists()
-        if (feedCancelled) return
+        if (cancelled) return
         renderPlaylists(items)
-        initialLoadDone = true
-        feedExhausted = true
         return
       } else if (nav.route === 'playlist') {
-        const playlistId = nav.searchParams.get('list') ?? ''
+        const playlistId = nav.playlistId ?? ''
         const result = await fetchPlaylistPage(playlistId)
-        if (feedCancelled) return
+        if (cancelled) return
         if (result.title) {
-          updatePageHead({ title: result.title, sub: '' })
+          content.querySelector('.df-page-title')!.textContent = result.title
           setCrumbs(result.title)
           document.title = `${result.title} · Dumbify`
         }
         videos = result.videos
         continuationToken = result.token
       } else {
-        const result = await fetchContinuation('', nav.route)
-        videos = result.videos
-        continuationToken = result.token
+        const result = await fetchFreshData(nav.route)
+        videos = result?.videos ?? []
+        continuationToken = result?.token ?? null
       }
 
-      if (feedCancelled) return
+      if (cancelled) return
 
       if (videos.length) {
         appendVideos(videos)
@@ -973,32 +775,28 @@ export const homeFeedFeature: Feature = {
         showEmpty()
       }
 
-      initialLoadDone = true
-      fillWindow()
+      finishFirstPage()
     }
 
     sc.addEventListener('scroll', onScroll, { passive: true })
-    scrollBinding = { el: sc, fn: onScroll }
     // A layout switch (list to cards, say) changes how tall the page is.
-    unsubAppearance = onAppearance(() => fillWindow())
+    const offAppearance = onAppearance(fillWindow)
+    stopFeed = () => {
+      cancelled = true
+      sc.removeEventListener('scroll', onScroll)
+      offAppearance()
+    }
 
-    doLoad()
+    doLoad().catch(() => { if (!cancelled) showEmpty() })
   },
 
   unmount() {
-    feedCancelled = true
-    if (scrollBinding) scrollBinding.el.removeEventListener('scroll', scrollBinding.fn)
-    scrollBinding = null
-    unsubAppearance?.()
-    unsubAppearance = null
-    content!.replaceChildren()
+    stopFeed?.()
+    stopFeed = null
+    content.replaceChildren()
   },
 
   update(nav: NavigationState) {
-    // Tear down first. mount() registers a fresh scroll listener and overwrites the
-    // handler ref used to remove it, so re-mounting without this left every previous
-    // page's listener attached - each one still holding its own list/token state and
-    // still firing loadMore on scroll.
     this.unmount()
     this.mount(nav)
   },

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import { crx } from '@crxjs/vite-plugin'
@@ -17,51 +17,22 @@ import manifest from './src/manifest.ts'
 // rejects the whole call on an unknown property rather than ignoring it - passing
 // `run_at` straight through threw, so nothing was ever injected. Translate here, at
 // build time, so the worker registers exactly what it is given.
-const SCRIPT_KEYS: Record<string, string> = {
-  matches: 'matches',
-  exclude_matches: 'excludeMatches',
-  css: 'css',
-  js: 'js',
-  run_at: 'runAt',
-  all_frames: 'allFrames',
-  match_origin_as_fallback: 'matchOriginAsFallback',
-  world: 'world',
-}
-
-function toRegistration(script: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(script)) {
-    const mapped = SCRIPT_KEYS[key]
-    // include_globs and friends have no scripting equivalent; dropping them beats
-    // failing the call.
-    if (mapped) out[mapped] = value
-  }
-  return out
-}
+const toRegistration = (script: Record<string, unknown>) => Object.fromEntries(
+  Object.entries(script).map(([key, value]) => [key.replace(/_(\w)/g, (_, c) => c.toUpperCase()), value]))
 
 function deferContentScripts(): Plugin {
-  let outDir = 'dist'
   return {
     name: 'dumbify-defer-content-scripts',
     apply: 'build',
     enforce: 'post',
-    configResolved(config) {
-      outDir = config.build.outDir
-    },
     // crxjs writes manifest.json itself, after generateBundle - it is not in the bundle
     // to rewrite there, so this edits the file it left behind.
-    writeBundle() {
-      const manifestPath = resolve(outDir, 'manifest.json')
-      if (!existsSync(manifestPath)) return
-
-      const parsed = JSON.parse(readFileSync(manifestPath, 'utf8'))
-      const scripts = parsed.content_scripts
-      if (!Array.isArray(scripts) || scripts.length === 0) return
-
-      delete parsed.content_scripts
-      writeFileSync(manifestPath, JSON.stringify(parsed, null, 2))
+    writeBundle({ dir }) {
+      const manifestPath = resolve(dir!, 'manifest.json')
+      const { content_scripts: scripts, ...manifest } = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
       writeFileSync(
-        resolve(outDir, 'content-scripts.json'),
+        resolve(dir!, 'content-scripts.json'),
         JSON.stringify(scripts.map(toRegistration), null, 2)
       )
     },

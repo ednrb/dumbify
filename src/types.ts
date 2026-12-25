@@ -7,7 +7,6 @@ export interface Video {
   views: string
   published: string
   duration: string
-  verified: boolean
   live: boolean
   short?: boolean
   watchedOn?: string
@@ -22,19 +21,10 @@ export interface Channel {
   videoCount: string
   description: string
   verified: boolean
-  joinedAt?: string
   subscribed?: boolean
   subParams?: string
   unsubParams?: string
 }
-
-export interface WatchData {
-  video: Video
-  playerReady: boolean
-}
-
-// Settings live with their defaults and validation in core/settings.ts.
-export type { DumbifySettings } from './core/settings'
 
 export type Route =
   | 'home'
@@ -47,16 +37,18 @@ export type Route =
   | 'playlists'
   | 'playlist'
   | 'channel'
-  | 'shorts'
   | 'unknown'
 
 export interface NavigationState {
   route: Route
-  href: string
-  pathname: string
-  searchParams: URLSearchParams
-  videoId: string | null
   searchQuery: string | null
   channelId: string | null
+  videoId: string | null
   playlistId: string | null
+}
+
+export interface Feature {
+  mount(nav: NavigationState): void
+  update(nav: NavigationState): void
+  unmount(): void
 }

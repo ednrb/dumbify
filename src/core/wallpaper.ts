@@ -19,7 +19,6 @@ export interface WallpaperRecord {
   height: number
   /** Size of the file as picked, before any re-encoding. */
   bytes: number
-  addedAt: number
 }
 
 export type UploadKind = WallpaperRecord['kind']
@@ -37,9 +36,6 @@ export const MAX_EDGE = 2560
 export const MIN_EDGE = 200
 
 const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime'])
-const IMAGE_MIMES = new Set([
-  'image/gif', 'image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/bmp', 'image/apng',
-])
 
 function ascii(bytes: Uint8Array, at: number, len: number): string {
   let s = ''
@@ -162,7 +158,7 @@ export function classifyUpload(bytes: Uint8Array, declaredType: string, size: nu
     }
     return { mime, kind: 'video' }
   }
-  if (!IMAGE_MIMES.has(mime) && !mime.startsWith('image/')) {
+  if (!mime.startsWith('image/')) {
     return { error: 'That file isn’t an image or a video Dumbify can use. Try a JPG, PNG, WebP, GIF, MP4 or WebM.' }
   }
   if (mime === 'image/svg+xml') {
@@ -184,14 +180,9 @@ export function classifyUpload(bytes: Uint8Array, declaredType: string, size: nu
   return { mime, kind: 'image' }
 }
 
-/** Why a decoded wallpaper of these dimensions can't be used, or null if it can. */
-export function dimensionProblem(width: number, height: number, tiled: boolean): string | null {
-  if (!width || !height) return 'Couldn’t read that file’s dimensions.'
-  if (tiled) return null
-  if (Math.min(width, height) < MIN_EDGE) {
-    return `That’s only ${width}×${height}. Wallpapers need to be at least ${MIN_EDGE}×${MIN_EDGE} to fill the window - or switch Fit to Tile for small patterns.`
-  }
-  return null
+/** Too small to fill a window: an image tiles instead, a video can't be used. */
+export function tooSmall(width: number, height: number): boolean {
+  return Math.min(width, height) < MIN_EDGE
 }
 
 /** Scale that brings the longest edge down to `maxEdge`, never up. */
@@ -220,16 +211,15 @@ export function dataUrlBytes(dataUrl: string): number {
   return Math.max(0, Math.floor((b64 * 3) / 4) - pad)
 }
 
-export function newUploadId(now = Date.now()): string {
-  return `up-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
+// These end up inside CSS url("…"), so one must not be able to close the quote.
+const isDataUrl = (v: unknown) => typeof v === 'string' && v.startsWith('data:') && !/["\\\n\r\f]/.test(v)
 
 /** Validates a record read back from storage or a backup file. */
 export function isWallpaperRecord(v: unknown): v is WallpaperRecord {
   if (typeof v !== 'object' || v === null) return false
   const r = v as Record<string, unknown>
   return typeof r.id === 'string' && r.id.length > 0 &&
-    typeof r.dataUrl === 'string' && r.dataUrl.startsWith('data:') &&
+    isDataUrl(r.dataUrl) && (!r.posterUrl || isDataUrl(r.posterUrl)) &&
     (r.kind === 'image' || r.kind === 'animated' || r.kind === 'video') &&
     typeof r.mime === 'string'
 }
@@ -267,6 +257,15 @@ export function dataUrlToBlob(dataUrl: string): Blob | null {
   }
 }
 
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Couldn’t read that file.'))
+    reader.onload = () => resolve(reader.result as string)
+    reader.readAsDataURL(blob)
+  })
+}
+
 // ---- The gallery of uploads ----
 
 /** Uploads kept at once. A new one past this makes room by dropping the oldest. */
@@ -296,7 +295,6 @@ export interface UploadSummary {
   height: number
   /** Size of the file as picked. */
   bytes: number
-  addedAt: number
   /** A small still for galleries and the popup. '' until one has been made. */
   thumbUrl: string
   average: string
@@ -321,7 +319,6 @@ export function summarize(record: WallpaperRecord, info: Partial<StillInfo> | nu
     width: record.width || info?.width || 0,
     height: record.height || info?.height || 0,
     bytes: record.bytes,
-    addedAt: record.addedAt,
     thumbUrl: info?.thumbUrl ?? '',
     average: info?.average ?? '',
     vibrant: info?.vibrant ?? '',
@@ -356,7 +353,6 @@ export function normalizeUploads(value: unknown): UploadSummary[] {
       width: count(r.width),
       height: count(r.height),
       bytes: count(r.bytes),
-      addedAt: count(r.addedAt),
       thumbUrl: thumb,
       average: color(r.average),
       vibrant: color(r.vibrant),
@@ -392,8 +388,6 @@ export function refFromUpload(u: UploadSummary): WallpaperRef {
     uploadId: u.id,
     kind: u.kind,
     name: u.name,
-    width: u.width,
-    height: u.height,
     average: u.average,
     vibrant: u.vibrant,
   }

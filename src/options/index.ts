@@ -2,7 +2,7 @@ import '../ui/controls.css'
 import './options.css'
 import '../styles/fonts.css'
 import { SettingsStore } from '../ui/store'
-import { followSystem, paintFromCache, themePage } from '../ui/page-theme'
+import { paintFromCache, themePage } from '../ui/page-theme'
 import { h } from '../ui/dom'
 import { brandMark, icon, type IconName } from '../ui/icons'
 import { toggle } from '../ui/controls'
@@ -35,7 +35,6 @@ async function main() {
   const store = new SettingsStore({ saved: status.saved, failed: status.failed })
   await store.load()
   store.subscribe((s) => themePage(s))
-  followSystem(() => store.value)
 
   // Header: the page, whether everything saved, and the master switch.
   const powerLabel = h('span', { class: 'power-label' })
@@ -83,9 +82,11 @@ async function main() {
   )
 
   app.replaceChildren(header, h('div', { class: 'app-body' }, nav, preview.el, main))
-  app.removeAttribute('aria-busy')
 
+  let active = ''
   const setActive = (id: string) => {
+    if (id === active) return
+    active = id
     for (const [key, link] of navLinks) {
       link.classList.toggle('is-active', key === id)
       if (key === id) link.setAttribute('aria-current', 'true')
@@ -94,11 +95,7 @@ async function main() {
     preview.showPage(id === 'watch' ? 'watch' : 'feed')
   }
   // The section being read is the last one whose top has passed just under the header.
-  // (An IntersectionObserver band lit up the section above whenever its last few pixels
-  // were still inside the band.)
-  let spyQueued = false
   const spy = () => {
-    spyQueued = false
     let current = SECTIONS[0].id
     for (const s of SECTIONS) {
       const el = document.getElementById(s.id)
@@ -106,11 +103,7 @@ async function main() {
     }
     setActive(current)
   }
-  window.addEventListener('scroll', () => {
-    if (spyQueued) return
-    spyQueued = true
-    requestAnimationFrame(spy)
-  }, { passive: true })
+  window.addEventListener('scroll', spy)
   spy()
 
   // Ctrl/Cmd+Z takes what a toast offers - undoing a deleted upload or a look - from

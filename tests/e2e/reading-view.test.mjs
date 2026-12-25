@@ -251,7 +251,7 @@ describe('reading view', { skip }, () => {
     await menu.waitFor()
     await menu.locator('[data-font="serif"]').click()
     await menu.locator('[aria-label="Larger text"]').click()
-    await menu.locator('[role="radio"][aria-label="Cards"]').click()
+    await menu.locator('label[title="Cards"]').click()
     await h.until(async () => {
       const s = await h.getSettings()
       return s?.font === 'serif' && s?.fontSize === 21 && s?.layout === 'cards'
@@ -296,7 +296,7 @@ describe('reading view', { skip }, () => {
     await p.waitForSelector('.df-item-channel-link')
     const [tab] = await Promise.all([
       h.context.waitForEvent('page'),
-      p.locator('.df-item-channel-link').first().click({ modifiers: ['Control'] }),
+      p.locator('.df-item-channel-link').first().click({ modifiers: ['ControlOrMeta'] }),
     ])
     await tab.waitForURL(/\/channel\/UC/)
     assert.equal(new URL(p.url()).pathname, '/')

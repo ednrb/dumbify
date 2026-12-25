@@ -11,15 +11,13 @@ import { icon, type IconName } from '../ui/icons'
 
 export let root: HTMLElement
 export let content: HTMLElement
-export let sidebar: HTMLElement | null = null
-export let main: HTMLElement | null = null
+export let sidebar: HTMLElement
+let main: HTMLElement
 /** The page panel - and the element that scrolls. */
-export let sheet: HTMLElement | null = null
-export let topbar: HTMLElement | null = null
+export let sheet: HTMLElement
+export let topbar: HTMLElement
 
-let layout: HTMLElement | null = null
-let cover: HTMLElement | null = null
-let backdrop: HTMLElement | null = null
+let layout: HTMLElement
 let wallpaper: WallpaperLayer | null = null
 
 let settings: DumbifySettings = DEFAULT_SETTINGS
@@ -40,10 +38,6 @@ export function onAppearance(cb: (s: DumbifySettings, a: Appearance) => void): (
   listeners.add(cb)
   if (loaded) cb(settings, appearance)
   return () => listeners.delete(cb)
-}
-
-export function scroller(): HTMLElement {
-  return sheet ?? root
 }
 
 // ---- First paint ----
@@ -106,7 +100,7 @@ function apply() {
   // A drawer left open when the sidebar stops being one would leave the page inert.
   if (isDrawerOpen() && !drawerLayout()) closeDrawer()
   appearance = computeAppearance(settings, systemPrefersDark())
-  if (root) applyAppearance(root, appearance)
+  applyAppearance(root, appearance)
   document.documentElement.style.setProperty('--df-paint', appearance.paint)
   writeCache(appearance)
   void wallpaper?.sync(settings, appearance.wallpaper, !settings.wallpaperAnimate || prefersReducedMotion())
@@ -129,19 +123,15 @@ export function mountUI() {
   root.style.setProperty('z-index', '2147483647', 'important')
   root.style.setProperty('visibility', 'visible', 'important')
 
-  const cached = readCache()
-  if (cached) {
-    for (const [k, v] of Object.entries(cached.vars)) root.style.setProperty(k, v)
-    for (const [k, v] of Object.entries(cached.attrs)) root.setAttribute(`data-${k}`, v)
-  }
+  applyAppearance(root, readCache() ?? appearance)
 
-  backdrop = h('div', { class: 'df-backdrop', 'aria-hidden': 'true' }, h('div', { class: 'df-wall-fade' }))
+  const backdrop = h('div', { class: 'df-backdrop', 'aria-hidden': 'true' }, h('div', { class: 'df-wall-fade' }))
   layout = h('div', { class: 'df-layout' })
   sidebar = h('aside', { class: 'df-sidebar', 'aria-label': 'Dumbify navigation' })
   main = h('main', { class: 'df-main' })
   sheet = h('div', { class: 'df-sheet' })
   topbar = h('header', { class: 'df-topbar' })
-  cover = h('div', { class: 'df-cover', 'aria-hidden': 'true' })
+  const cover = h('div', { class: 'df-cover', 'aria-hidden': 'true' })
   content = h('div', { id: 'dumbify-content' })
   const scrim = h('div', { class: 'df-scrim', onclick: () => closeDrawer() })
 
@@ -153,33 +143,28 @@ export function mountUI() {
   document.body.appendChild(root)
 
   sheet.addEventListener('scroll', () => {
-    root.classList.toggle('df-scrolled', (sheet?.scrollTop ?? 0) > 2)
+    root.classList.toggle('df-scrolled', sheet.scrollTop > 2)
   }, { passive: true })
 
   wallpaper = new WallpaperLayer({ window: backdrop, cover }, getWallpaper)
 
-  getSettings().then((s) => {
+  const adopt = (s: DumbifySettings) => {
     settings = s
     loaded = true
     apply()
-  })
-  onSettingsChange((s) => {
-    settings = s
-    loaded = true
-    apply()
-  })
+  }
+  getSettings().then(adopt)
+  onSettingsChange(adopt)
   // Bytes stored again under the id on screen (a restored backup) or deleted from under
   // it: look again. A new upload has a new id, and arrives with the settings naming it.
   onUploadChange((id) => {
     if (settings.wallpaper.source === 'upload' && settings.wallpaper.uploadId === id) wallpaper?.reload()
   })
   onSystemSchemeChange(() => { if (settings.mode === 'auto') apply() })
-  try {
-    window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => apply())
-  } catch { /* old engine */ }
+  window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => apply())
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && root.classList.contains('df-drawer-open')) closeDrawer()
+    if (e.key === 'Escape') closeDrawer()
   })
   window.matchMedia('(max-width: 860px)').addEventListener('change', () => {
     if (isDrawerOpen() && !drawerLayout()) closeDrawer()
@@ -196,8 +181,6 @@ export function unmountUI() {
   for (const node of [document.documentElement, document.body]) {
     node.style.overflow = ''
     node.style.overscrollBehaviorY = ''
-    node.style.backgroundColor = ''
-    node.style.backgroundImage = ''
   }
   document.documentElement.style.removeProperty('--df-paint')
 }
@@ -205,7 +188,7 @@ export function unmountUI() {
 // ---- Drawer ----
 
 function drawerButton(): HTMLElement | null {
-  return topbar?.querySelector<HTMLElement>('.df-drawer-btn') ?? null
+  return topbar.querySelector<HTMLElement>('.df-drawer-btn')
 }
 
 /** Whether the sidebar is a drawer at all: hidden, or a window too narrow for it. */
@@ -214,28 +197,27 @@ function drawerLayout(): boolean {
 }
 
 export function openDrawer() {
-  if (!root) return
   root.classList.add('df-drawer-open')
   // Modal while open, like the scrim says: Tab stays in the drawer, and nothing behind it
   // can be reached until it closes.
-  if (main) main.inert = true
+  main.inert = true
   drawerButton()?.setAttribute('aria-expanded', 'true')
   // After the visibility flip, or the link is not yet focusable.
-  requestAnimationFrame(() => sidebar?.querySelector<HTMLElement>('.df-nav-link')?.focus())
+  requestAnimationFrame(() => sidebar.querySelector<HTMLElement>('.df-nav-link')?.focus())
 }
 
 export function closeDrawer() {
-  if (!root?.classList.contains('df-drawer-open')) return
+  if (!isDrawerOpen()) return
   root.classList.remove('df-drawer-open')
-  if (main) main.inert = false
+  main.inert = false
   const btn = drawerButton()
   btn?.setAttribute('aria-expanded', 'false')
   // Focus inside a drawer that is sliding away would be lost with it.
-  if (sidebar?.contains(document.activeElement)) btn?.focus()
+  if (sidebar.contains(document.activeElement)) btn?.focus()
 }
 
 export function isDrawerOpen(): boolean {
-  return !!root?.classList.contains('df-drawer-open')
+  return root.classList.contains('df-drawer-open')
 }
 
 // ---- Shared bits of page ----
@@ -244,7 +226,6 @@ let toastTimer: number | null = null
 
 /** A brief message at the bottom of the window. */
 export function showToast(message: string) {
-  if (!root) return
   root.querySelector('.df-toast')?.remove()
   const t = h('div', { class: 'df-toast', role: 'status', text: message })
   root.appendChild(t)
@@ -262,7 +243,6 @@ export function emptyState(iconName: IconName, title: string, detail = ''): HTML
 }
 
 export function renderNotFound(detail?: string) {
-  if (!content) return
   content.appendChild(h('div', { class: 'df-404' },
     h('div', { class: 'df-page-icon' }, icon('search')),
     h('p', { class: 'df-404-msg', text: 'This page doesn’t exist.' }),
@@ -271,35 +251,10 @@ export function renderNotFound(detail?: string) {
   ))
 }
 
-export function clearContent() {
-  if (content) content.replaceChildren()
-}
-
-// Non-<button> controls (toolbar filters, channel tabs, playlist rows) were click-only:
-// no role, no tab stop, no key handler, so none of them were reachable by keyboard. The
-// video and channel rows already did this by hand; this is the same thing, once.
-export function makeClickable(el: HTMLElement, onActivate: () => void) {
-  el.setAttribute('role', 'button')
-  el.tabIndex = 0
-  el.onclick = (e) => { e.stopPropagation(); onActivate() }
-  el.onkeydown = (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return
-    e.preventDefault()
-    e.stopPropagation()
-    onActivate()
-  }
-}
-
 // Signed-out gate: replaces the layout, since none of the features can render anything
 // useful without a session. The wallpaper stays - it is the reader's, not YouTube's.
 export function renderSignedOut() {
-  if (!root) return
-  layout?.remove()
-  layout = null
-  sidebar = null
-  main = null
-  sheet = null
-  topbar = null
+  layout.remove()
   root.appendChild(h('div', { class: 'df-signin' },
     h('div', { class: 'df-page-icon' }, icon('user')),
     h('p', { class: 'df-signin-msg', text: 'Sign in to YouTube to use Dumbify.' }),

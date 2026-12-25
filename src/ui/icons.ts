@@ -35,7 +35,6 @@ const PATHS = {
   user: ['M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M4.5 20.5a7.5 7.5 0 0 1 15 0'],
   verified: ['M12 2.8l2.3 1.7 2.8-.1.9 2.7 2.3 1.6-.9 2.7.9 2.7-2.3 1.6-.9 2.7-2.8-.1L12 21.2l-2.3-1.7-2.8.1-.9-2.7-2.3-1.6.9-2.7-.9-2.7 2.3-1.6.9-2.7 2.8.1z', 'M8.5 12l2.4 2.4 4.6-4.8'],
   play: ['M7 4.5v15l12.5-7.5z'],
-  pause: ['M7.5 5v14', 'M16.5 5v14'],
   sparkles: ['M12 3.5l1.9 4.6 4.6 1.9-4.6 1.9L12 16.5l-1.9-4.6L5.5 10l4.6-1.9z', 'M18.5 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z'],
   palette: ['M12 20.5a8.5 8.5 0 1 1 8.5-8.5c0 2-1.4 3-3 3h-2.2a2 2 0 0 0-1.3 3.5 1.2 1.2 0 0 1-.8 2z', 'M7.5 11.5h.01', 'M10 7.5h.01', 'M14.5 7.5h.01', 'M17 11h.01'],
   type: ['M5 7V5h14v2', 'M12 5v14', 'M9 19h6'],
@@ -51,18 +50,23 @@ const PATHS = {
   star: ['M12 3.8l2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8z'],
   code: ['M8.5 7l-5 5 5 5', 'M15.5 7l5 5-5 5'],
   shield: ['M12 3.5l7.5 3v5.5c0 4.5-3.2 7.7-7.5 9-4.3-1.3-7.5-4.5-7.5-9V6.5z'],
-  eye: ['M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z', 'M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z'],
   info: ['M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z', 'M12 11v5', 'M12 7.8h.01'],
   power: ['M12 3.5v8', 'M6.6 6.6a7.5 7.5 0 1 0 10.8 0'],
   drop: ['M12 3.5s6.5 7 6.5 11a6.5 6.5 0 0 1-13 0c0-4 6.5-11 6.5-11z'],
-  focus: ['M4 8.5V4h4.5', 'M15.5 4H20v4.5', 'M20 15.5V20h-4.5', 'M8.5 20H4v-4.5', 'M12 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'],
   width: ['M3.5 12h17', 'M7 8.5 3.5 12 7 15.5', 'M17 8.5l3.5 3.5-3.5 3.5'],
-  glass: ['M4.5 4.5h15v15h-15z', 'M8 16l8-8', 'M12 17l5-5'],
 } as const
 
 export type IconName = keyof typeof PATHS
 
 const NS = 'http://www.w3.org/2000/svg'
+
+/** createElementNS with the attributes and children inline, as h() does for HTML. */
+export function svg(tag: string, attrs: Record<string, string>, ...children: SVGElement[]): SVGElement {
+  const el = document.createElementNS(NS, tag)
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+  el.append(...children)
+  return el
+}
 
 export function icon(name: IconName, className = 'df-icon'): SVGSVGElement {
   const svg = document.createElementNS(NS, 'svg')
@@ -74,7 +78,6 @@ export function icon(name: IconName, className = 'df-icon'): SVGSVGElement {
   svg.setAttribute('stroke-linecap', 'round')
   svg.setAttribute('stroke-linejoin', 'round')
   svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('focusable', 'false')
   for (const d of PATHS[name]) {
     const path = document.createElementNS(NS, 'path')
     path.setAttribute('d', d)
@@ -87,12 +90,11 @@ export function icon(name: IconName, className = 'df-icon'): SVGSVGElement {
  * The Dumbify mark: the switch that dots the "i" in the logo, drawn in the reader's
  * accent so the brand follows their theme.
  */
-export function brandMark(className = 'df-brand-mark'): SVGSVGElement {
+export function brandMark(): SVGSVGElement {
   const svg = document.createElementNS(NS, 'svg')
-  svg.setAttribute('class', className)
+  svg.setAttribute('class', 'df-brand-mark')
   svg.setAttribute('viewBox', '0 0 28 16')
   svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('focusable', 'false')
   const track = document.createElementNS(NS, 'rect')
   track.setAttribute('x', '0.5')
   track.setAttribute('y', '0.5')
@@ -108,5 +110,3 @@ export function brandMark(className = 'df-brand-mark'): SVGSVGElement {
   svg.append(track, knob)
   return svg
 }
-
-export const ICON_NAMES = Object.keys(PATHS) as IconName[]

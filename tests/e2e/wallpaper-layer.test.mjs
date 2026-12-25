@@ -69,7 +69,7 @@ const PAGE = `<!doctype html>
 
 describe('wallpaper layer', () => {
   let browser
-  before(async () => { browser = await chromium.launch({ headless: true }) })
+  before(async () => { browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined }) })
   after(async () => { await browser?.close() })
 
   async function open({ csp = '' } = {}) {
@@ -86,7 +86,7 @@ describe('wallpaper layer', () => {
         })
       } else if (path.startsWith('/src/') && path.endsWith('.ts')) {
         const code = readFileSync(resolve(`.${path}`), 'utf8')
-        await route.fulfill({ contentType: 'text/javascript', body: stripTypeScriptTypes(code, { mode: 'transform' }) })
+        await route.fulfill({ contentType: 'text/javascript', body: stripTypeScriptTypes(code) })
       } else {
         await route.fulfill({ status: 404, body: '' })
       }

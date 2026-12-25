@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  parseJSONBlock, tryFindInText, parseInitialData, extractText, nodeText,
-  channelHandlePath, fmtSec, parseCountText, continuationTokenOf,
+  parseJSONBlock, tryFindInText, parseInitialData, extractText,
+  channelHandlePath, parseCountText, continuationTokenOf,
   selectedTabContent, vidFromRenderer, vidFromLockup, collectItemVideos, sectionHeaderText,
-  extractChannelPlaylists,
+  extractChannelHeader, extractChannelPlaylists,
 } from '../src/core/DataExtractor.ts'
 
 // ---- parseJSONBlock: the hand-rolled brace matcher every feed depends on ----
@@ -83,21 +83,6 @@ test('channelHandlePath: non-strings are empty', () => {
   assert.equal(channelHandlePath(42), '')
 })
 
-// ---- fmtSec ----
-
-test('fmtSec: under a minute', () => {
-  assert.equal(fmtSec(0), '0:00')
-  assert.equal(fmtSec(9), '0:09')
-  assert.equal(fmtSec(59), '0:59')
-})
-
-test('fmtSec: minutes and hours', () => {
-  assert.equal(fmtSec(60), '1:00')
-  assert.equal(fmtSec(3599), '59:59')
-  assert.equal(fmtSec(3600), '1:00:00')
-  assert.equal(fmtSec(3661), '1:01:01')
-})
-
 // ---- parseCountText ----
 
 test('parseCountText: plain integers', () => {
@@ -171,11 +156,7 @@ test('extractText: handles the shapes YouTube actually uses', () => {
   assert.equal(extractText(undefined), '')
 })
 
-test('nodeText: joins all runs, not just the first', () => {
-  assert.equal(nodeText({ runs: [{ text: 'a' }, { text: 'b' }] }), 'ab')
-})
-
-test('extractText: joins every run, matching nodeText', () => {
+test('extractText: joins every run', () => {
   // Was runs[0] only, which truncated any text YouTube split at a formatting boundary.
   assert.equal(extractText({ runs: [{ text: 'a' }, { text: 'b' }] }), 'ab')
 })
@@ -222,7 +203,7 @@ test('vidFromLockup: requires contentId and metadata', () => {
 // Feeds and search mix playlists in with the videos, in the same lockup. Opening one as
 // /watch?v=<playlist id> got YouTube's "This video is unavailable" (#69).
 test('vidFromLockup: a playlist or podcast opens as a playlist', () => {
-  for (const contentType of ['LOCKUP_CONTENT_TYPE_PLAYLIST', 'LOCKUP_CONTENT_TYPE_PODCAST']) {
+  for (const contentType of ['LOCKUP_CONTENT_TYPE_PLAYLIST', 'LOCKUP_CONTENT_TYPE_PODCAST', 'LOCKUP_CONTENT_TYPE_COURSE']) {
     const v = vidFromLockup({
       contentId: 'PLHD44KRu8Ods', contentType,
       metadata: { lockupMetadataViewModel: { title: { content: 'lofi' } } },
@@ -260,6 +241,50 @@ test('vidFromLockup: pulls title, channel, views, published', () => {
   assert.equal(v?.channel, 'Creator')
   assert.equal(v?.views, '379K views')
   assert.equal(v?.published, '3 days ago')
+})
+
+// The current shape: a bare number behind an eye icon, and a label on every part but the channel.
+const views = (content: string, accessibilityLabel: string) => ({ text: { content }, accessibilityLabel, leadingIcon: {} })
+const date = (content: string, accessibilityLabel: string) => ({ text: { content }, accessibilityLabel })
+const lockup = (rows: any[][], overlays: any[] = []) => vidFromLockup({
+  contentId: 'vid1',
+  contentImage: { thumbnailViewModel: { overlays } },
+  metadata: { lockupMetadataViewModel: {
+    title: { content: 'T' },
+    metadata: { contentMetadataViewModel: { metadataRows: rows.map((metadataParts) => ({ metadataParts })) } },
+  } },
+})!
+
+test('vidFromLockup: views without the word "views"', () => {
+  const v = lockup([[{ text: { content: 'Creator' } }], [views('698K', '698 thousand views'), date('10d ago', '10 days ago')]])
+  assert.deepEqual([v.channel, v.views, v.published], ['Creator', '698K views', '10d ago'])
+  // A channel's own videos carry no channel, and the count is not one.
+  const own = lockup([[views('3,4 Mio.', '3,4 Millionen Aufrufe'), date('vor 3 Wochen', 'vor 3 Wochen')]])
+  assert.deepEqual([own.channel, own.views, own.published], ['', '3,4 Mio. views', 'vor 3 Wochen'])
+})
+
+test('vidFromLockup: a channel whose name looks like a date or a count is still the channel', () => {
+  for (const name of ['Chicago Tribune', 'The View', 'Review Brah', 'TODAY', 'Streamed Sports']) {
+    assert.equal(lockup([[{ text: { content: name } }], [{ text: { content: '5K views' } }, { text: { content: '2 days ago' } }]]).channel, name)
+  }
+})
+
+test('extractChannelHeader: splits the subscriber and video counts YouTube runs together', () => {
+  const header = (text: any) => extractChannelHeader({
+    metadata: { channelMetadataRenderer: { externalId: 'UC1', title: 'Creator' } },
+    header: { pageHeaderRenderer: { content: { pageHeaderViewModel: { metadata: { contentMetadataViewModel: {
+      metadataRows: [{ metadataParts: [{ text: { content: '@creator' } }, { text, leadingIcon: {} }] }],
+    } } } } } },
+  })!
+  const both = header({ content: '15.8M505', attachmentRuns: [{ startIndex: 5 }] })
+  assert.deepEqual([both.subscribers, both.videoCount], ['15.8M subscribers', '505 videos'])
+  assert.deepEqual([header({ content: '1' }).subscribers, header({ content: '1' }).videoCount], ['1 subscriber', ''])
+})
+
+test('vidFromLockup: live comes from the thumbnail badge', () => {
+  const badge = { thumbnailBadgeViewModel: { text: 'LIVE', badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE' } }
+  const v = lockup([[date('52 watching', '52 watching')]], [{ thumbnailBottomOverlayViewModel: { badges: [badge] } }])
+  assert.deepEqual([v.live, v.channel, v.views, v.published], [true, '', '52 watching', ''])
 })
 
 // ---- reel shelves: every item flagged short, so /history can bundle them ----

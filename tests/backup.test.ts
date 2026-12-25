@@ -47,10 +47,16 @@ test('anything that is not a Dumbify backup is refused with a readable reason', 
 })
 
 test('a tampered wallpaper record is dropped', () => {
-  const text = JSON.stringify({ app: 'dumbify', settings: withUpload, wallpaper: { ...record, dataUrl: 'https://evil.example/x.gif' } })
-  const back = parseBackup(text)
-  assert.equal(back.wallpaper, null)
-  assert.equal(back.settings.wallpaper.source, 'none')
+  for (const tampered of [
+    { dataUrl: 'https://evil.example/x.gif' },
+    { posterUrl: 'https://evil.example/x.gif' },
+    { posterUrl: 'data:,"),url("https://evil.example/x.gif' },
+  ]) {
+    const text = JSON.stringify({ app: 'dumbify', settings: withUpload, wallpaper: { ...record, ...tampered } })
+    const back = parseBackup(text)
+    assert.equal(back.wallpaper, null)
+    assert.equal(back.settings.wallpaper.source, 'none')
+  }
 })
 
 test('backupFileName is dated', () => {

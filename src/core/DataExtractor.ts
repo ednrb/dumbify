@@ -1,18 +1,13 @@
-import type { Video, Channel, WatchData } from '../types'
+import type { Video, Channel } from '../types'
 
 // Extraction tracing fires dozens of times per page load, so it stays off unless
 // explicitly asked for: run `localStorage['dumbify:debug'] = '1'` on youtube.com and
-// reload. `diag` keeps the last DIAG_LIMIT lines either way - it used to grow without
-// bound, since only a handful of entry points ever reset it.
+// reload.
 export const DEBUG = (() => {
   try { return localStorage.getItem('dumbify:debug') === '1' } catch { return false }
 })()
 
-const DIAG_LIMIT = 200
-export const diag: string[] = []
-function log(...args: any[]) {
-  diag.push(args.join(' '))
-  if (diag.length > DIAG_LIMIT) diag.shift()
+function log(...args: unknown[]) {
   if (DEBUG) console.log('[Dumbify]', ...args)
 }
 
@@ -36,7 +31,7 @@ export function parseJSONBlock(text: string, start: number): any {
 export function tryFindInText(text: string, name: string): any {
   const idx = text.indexOf(name)
   if (idx === -1) return null
-  for (const m of [`${name}=`, `${name} = `, `window.${name}=`, `window.${name} = `, `var ${name}=`, `var ${name} = `]) {
+  for (const m of [`${name}=`, `${name} = `]) {
     const from = text.indexOf(m, idx)
     if (from === -1) continue
     try { const d = parseJSONBlock(text, from + m.length); if (d) return d } catch {}
@@ -50,13 +45,8 @@ export function tryFindInText(text: string, name: string): any {
 // Keyed on href so YouTube's own SPA navigation can't serve stale data, and only hits
 // are cached: a miss may just mean the script hasn't landed yet.
 const scriptCache = new Map<string, any>()
-let scriptCacheHref = ''
 
 function extractFromScripts(name: string): any {
-  if (scriptCacheHref !== location.href) {
-    scriptCache.clear()
-    scriptCacheHref = location.href
-  }
   const cached = scriptCache.get(name)
   if (cached) return cached
   for (const s of document.querySelectorAll('script')) {
@@ -82,69 +72,12 @@ function tryFindYTCfg(): any {
 
 function findYTCfg(): any {
   for (const s of document.querySelectorAll('script')) {
-    if (s.src) continue
     const t = s.textContent ?? ''
-    if (t.length < 50) continue
-
-    let idx = 0
-    while (true) {
-      idx = t.indexOf('ytcfg.set(', idx)
-      if (idx === -1) break
-      const after = idx + 'ytcfg.set('.length
-      const ch = t[after]
-
-      if (ch === '{') {
-        try { const d = parseJSONBlock(t, after); if (d?.INNERTUBE_API_KEY) return d } catch {}
-      } else if (ch === '"' || ch === "'") {
-        const quoteEnd = t.indexOf(ch, after + 1)
-        if (quoteEnd !== -1) {
-          const comma = t.indexOf(',', quoteEnd + 1)
-          if (comma !== -1) {
-            for (let k = comma + 1; k < t.length; k++) {
-              if (t[k] === '{') {
-                try { const d = parseJSONBlock(t, k); if (d?.INNERTUBE_API_KEY) return d } catch {}
-                break
-              }
-              if (t[k] !== ' ' && t[k] !== '\t' && t[k] !== '\n') break
-            }
-          }
-        }
-      }
-      idx++
+    for (let i = t.indexOf('ytcfg.set({'); i !== -1; i = t.indexOf('ytcfg.set({', i + 1)) {
+      try { const d = parseJSONBlock(t, i + 'ytcfg.set('.length); if (d?.INNERTUBE_API_KEY) return d } catch {}
     }
-
-    const cfg: any = {}
-    let found = 0
-    const pairRx = /ytcfg\.set\s*\(\s*["']([^"']+)["']\s*,\s*((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\{[^}]*\}|true|false|null|-?\d+(?:\.\d+)?))\s*\)\s*;?/g
-    let m
-    while ((m = pairRx.exec(t)) !== null) {
-      try { cfg[m[1]] = JSON.parse(m[2]); found++ } catch { cfg[m[1]] = m[2] }
-    }
-    if (found > 0 && cfg.INNERTUBE_API_KEY) return cfg
-  }
-
-  // Last resort: the plain-assignment forms, over the same inline scripts. This used to
-  // run tryFindInText over document.documentElement.innerHTML - serializing all of
-  // youtube.com's DOM to search text that only ever lives in these script tags.
-  for (const s of document.querySelectorAll('script')) {
-    if (s.src) continue
-    const data = tryFindInText(s.textContent ?? '', 'ytcfg')
-    if (data?.INNERTUBE_API_KEY) return data
   }
   return null
-}
-
-function fetchDataViaBackground<T>(name: string): Promise<T | null> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), 3000)
-    try {
-      chrome.runtime.sendMessage({ type: 'GET_YT_DATA', name }, (data) => {
-        clearTimeout(timer)
-        if (chrome.runtime.lastError) { resolve(null); return }
-        resolve(data ?? null)
-      })
-    } catch { clearTimeout(timer); resolve(null) }
-  })
 }
 
 async function sapisidAuthHeader(): Promise<string | null> {
@@ -170,16 +103,7 @@ async function callInnerTube(endpoint: string, body: any): Promise<any> {
   try {
     let cfg = tryFindYTCfg()
     if (!cfg) {
-      cfg = await new Promise<any>((resolve) => {
-        const timer = setTimeout(() => resolve(null), 3000)
-        try {
-          chrome.runtime.sendMessage({ type: 'GET_YT_CFG' }, (data) => {
-            clearTimeout(timer)
-            if (chrome.runtime.lastError) { resolve(null); return }
-            resolve(data ?? null)
-          })
-        } catch { clearTimeout(timer); resolve(null) }
-      })
+      cfg = await chrome.runtime.sendMessage({ type: 'GET_YT_CFG' })
     }
     if (!cfg?.INNERTUBE_API_KEY) return null
 
@@ -231,7 +155,6 @@ export function vidFromRenderer(r: any): Video | null {
     views: r.viewCountText?.simpleText ?? r.viewCountText?.runs?.map((x: any) => x.text).join('') ?? '',
     published: r.publishedTimeText?.simpleText ?? '',
     duration: r.lengthText?.simpleText ?? overlayDur ?? '',
-    verified: !!r.ownerBadges?.some((b: any) => b?.metadataBadgeRenderer?.tooltip === 'Verified'),
     live: !!r.badges?.some((b: any) => b?.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW'),
   }
 }
@@ -335,89 +258,41 @@ function extractSearchItems(data: any): SearchItem[] {
   return sink.items
 }
 
-function extractChannelHeader(data: any): Channel | null {
+const counted = (n: string, noun: string) => `${n} ${noun}${n === '1' ? '' : 's'}`
+
+export function extractChannelHeader(data: any): Channel | null {
   const meta = data?.metadata?.channelMetadataRenderer
-
-  // Try c4TabbedHeaderRenderer (legacy)
   const h = data?.header?.c4TabbedHeaderRenderer
-  if (h?.channelId) {
-    const sub = extractSubscriptionInfo(data, h.channelId) ?? undefined
-    return {
-      id: h.channelId,
-      name: extractText(h.title) || (meta?.title ?? ''),
-      handle: channelHandlePath(meta?.vanityChannelUrl),
-      subscribers: extractText(h.subscriberCountText),
-      videoCount: extractText(h.videosCountText),
-      description: meta?.description ?? '',
-      verified: !!h?.badges?.some((b: any) => b?.metadataBadgeRenderer?.tooltip === 'Verified'),
-      subscribed: sub?.subscribed,
-      subParams: sub?.subParams,
-      unsubParams: sub?.unsubParams,
-    }
-  }
+  const id = h?.channelId || meta?.externalId
+  if (!id) return null
 
-  // Try pageHeaderRenderer (modern YouTube)
-  const ph = data?.header?.pageHeaderRenderer?.content?.pageHeaderViewModel
-  if (ph) {
-    const rows = ph?.metadata?.contentMetadataViewModel?.metadataRows ?? []
-    // channelMetadataRenderer's real UC-id field is `externalId`, not `channelId` (that
-    // field doesn't exist on it) - confirmed live: with meta?.channelId always undefined,
-    // this always fell through to the metadataRows scan below, which is order-dependent
-    // and can grab a "@handle" text part before it ever reaches the "UC..." part on the
-    // same row set, locking in the handle as the "channel id" used for the subscribe API
-    // call (which then fails, since InnerTube needs the real UC id, not a handle).
-    let channelId = meta?.externalId || ''
-    let handleFromRow = ''
-    let subs = ''
-    let vids = ''
-    for (const row of rows) {
-      for (const part of row.metadataParts ?? []) {
-        const t = part?.text?.content ?? ''
-        if (!t) continue
-        if (!channelId && t.startsWith('UC')) channelId = t
-        else if (!handleFromRow && t.startsWith('@')) handleFromRow = t
-        else if (/subscriber/i.test(t)) subs = t
-        else if (/video/i.test(t)) vids = t
-      }
-    }
-    // A real UC id always wins if found anywhere in the rows, even if scanned after the
-    // handle; the handle is only used as an absolute last resort, never a channel id.
-    if (!channelId) channelId = handleFromRow
-    if (channelId) {
-      const sub = extractSubscriptionInfo(data, channelId) ?? undefined
-      return {
-        id: channelId,
-        name: extractText(ph.title) || meta?.title || '',
-        handle: channelHandlePath(meta?.vanityChannelUrl),
-        subscribers: subs,
-        videoCount: vids,
-        description: meta?.description ?? '',
-        verified: false,
-        subscribed: sub?.subscribed,
-        subParams: sub?.subParams,
-        unsubParams: sub?.unsubParams,
-      }
-    }
+  let subscribers = extractText(h?.subscriberCountText)
+  let videoCount = extractText(h?.videosCountText)
+  const rows = data.header?.pageHeaderRenderer?.content?.pageHeaderViewModel
+    ?.metadata?.contentMetadataViewModel?.metadataRows ?? []
+  for (const part of rows.flatMap((row: any) => row.metadataParts ?? [])) {
+    const t = part?.text?.content ?? ''
+    if (part?.leadingIcon) {
+      // "15.8M505": both counts in one string, with the second's icon marking the join.
+      const join = part.text?.attachmentRuns?.[0]?.startIndex ?? t.length
+      subscribers = counted(t.slice(0, join), 'subscriber')
+      if (join < t.length) videoCount = counted(t.slice(join), 'video')
+    } else if (/subscriber/i.test(t)) subscribers = t
+    else if (/video/i.test(t)) videoCount = t
   }
-
-  // Try metadata only
-  if (meta?.externalId) {
-    const sub = extractSubscriptionInfo(data, meta.externalId) ?? undefined
-    return {
-      id: meta.externalId,
-      name: meta.title ?? '',
-      handle: channelHandlePath(meta.vanityChannelUrl),
-      subscribers: meta.subscriberCountText ?? '',
-      videoCount: meta.videosCountText ?? '',
-      description: meta.description ?? '',
-      verified: false,
-      subscribed: sub?.subscribed,
-      subParams: sub?.subParams,
-      unsubParams: sub?.unsubParams,
-    }
+  const sub = extractSubscriptionInfo(data, id)
+  return {
+    id,
+    name: extractText(h?.title) || (meta?.title ?? ''),
+    handle: channelHandlePath(meta?.vanityChannelUrl),
+    subscribers,
+    videoCount,
+    description: meta?.description ?? '',
+    verified: !!h?.badges?.some((b: any) => b?.metadataBadgeRenderer?.tooltip === 'Verified'),
+    subscribed: sub?.subscribed,
+    subParams: sub?.subParams,
+    unsubParams: sub?.unsubParams,
   }
-
-  return null
 }
 
 interface SubscriptionInfo {
@@ -533,33 +408,6 @@ export async function setChannelSubscription(
   return true
 }
 
-function extractJoinedDate(data: any): string {
-  // Try channelAboutFullViewModel in about tab
-  const tabs = data?.contents?.twoColumnBrowseResultsRenderer?.tabs ?? []
-  for (const tab of tabs) {
-    const content = tab?.tabRenderer?.content?.sectionListRenderer?.contents ?? []
-    for (const section of content) {
-      const items = section?.itemSectionRenderer?.contents ?? []
-      for (const item of items) {
-        const about = item?.channelAboutFullViewModel
-        if (about?.joinedDateText) return extractText(about.joinedDateText)
-      }
-    }
-  }
-  // Try pageHeaderRenderer metadata
-  const meta = data?.header?.pageHeaderRenderer?.content?.pageHeaderViewModel?.metadata?.contentMetadataViewModel?.metadataRows ?? []
-  for (const row of meta) {
-    for (const part of row.metadataParts ?? []) {
-      const text = extractText(part.text)
-      if (/joined|since/i.test(text)) return text
-    }
-  }
-  // Try channelMetadataRenderer
-  const chMeta = data?.metadata?.channelMetadataRenderer
-  if (chMeta?.creationDate) return chMeta.creationDate
-  return ''
-}
-
 const DURATION_RX = /^\d{1,3}:\d{2}(:\d{2})?$/
 
 function findDurationText(node: any, depth = 0): string {
@@ -603,7 +451,6 @@ function vidFromReel(r: any): Video | null {
     views: r.viewCountText?.simpleText ?? '',
     published: '',
     duration,
-    verified: false,
     live: false,
     short: true,
   }
@@ -628,7 +475,6 @@ function vidFromShortsLockup(sl: any): Video | null {
     views: sl?.overlayMetadata?.secondaryText?.content ?? '',
     published: '',
     duration: '',
-    verified: false,
     live: false,
     short: true,
   }
@@ -637,12 +483,17 @@ function vidFromShortsLockup(sl: any): Video | null {
 // One lockup shape carries videos, playlists, podcasts and mixes, and only contentType
 // says which. A mix (RD...) has no playlist page - YouTube calls it "unviewable" - so it
 // opens on its first video.
+const PLAYLIST_LOCKUP = /_(PLAYLIST|PODCAST|ALBUM|COURSE)$/
+
 function lockupUrl(lockup: any): string {
   const id = lockup.contentId
-  if (!/_(PLAYLIST|PODCAST|ALBUM)$/.test(lockup.contentType ?? '')) return `/watch?v=${id}`
+  if (!PLAYLIST_LOCKUP.test(lockup.contentType ?? '')) return `/watch?v=${id}`
   const first = lockup.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint?.videoId
   return id.startsWith('RD') && first ? `/watch?v=${first}&list=${id}` : `/playlist?list=${id}`
 }
+
+const VIEWS_TEXT = /^(no|[\d.,]+\s*[kmb]?\+?)\s*(views?|watching)$/i
+const DATE_TEXT = /\d.*\bago$|^(premiered|streamed)\b.*\d|\d{1,2}, \d{4}$/i
 
 export function vidFromLockup(lockup: any): Video | null {
   if (!lockup?.contentId || !lockup?.metadata?.lockupMetadataViewModel) return null
@@ -664,38 +515,31 @@ export function vidFromLockup(lockup: any): Video | null {
       ?.onTap?.innertubeCommand?.browseEndpoint?.browseId ?? ''
   }
 
-  if (rows[0]?.metadataParts?.[0]) {
-    const t = extractText(rows[0].metadataParts[0].text)
-    if (t && !/views?|ago\b|premiered|streamed/i.test(t)) channel = t
-  }
-  for (const row of rows) {
-    for (const part of row?.metadataParts ?? []) {
-      const t = extractText(part?.text)
-      if (!t) continue
-      for (const bit of t.split('•').map((s) => s.trim()).filter(Boolean)) {
-        // View counts are usually abbreviated ("379K views", "3.1M views"), not just
-        // plain digits - the K/M/B suffix sits between the number and "views".
-        if (!views && /[\d.,]+\s*[kmb]?\+?\s*views?/i.test(bit)) views = bit
-        else if (!published && /ago|premiered|streamed|yesterday|today|\d{1,2}, \d{4}/i.test(bit)) published = bit
-      }
+  const badges = (lockup.contentImage?.thumbnailViewModel?.overlays ?? [])
+    .flatMap((o: any) => o?.thumbnailBottomOverlayViewModel?.badges ?? [])
+    .map((b: any) => b?.thumbnailBadgeViewModel)
+  const live = badges.some((b: any) => b?.badgeStyle === 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE')
+
+  // Counts and dates carry an accessibilityLabel, and a view count an icon in place of the
+  // word "views". The older shape has neither, so there the text itself has to match.
+  for (const part of rows.flatMap((row: any) => row?.metadataParts ?? [])) {
+    const t = extractText(part?.text)
+    const bits = t.split('•').map((s) => s.trim()).filter(Boolean)
+    const labelled = !!(part?.accessibilityLabel || part?.leadingIcon)
+    if (part === rows[0]?.metadataParts?.[0] && !labelled
+      && !bits.some((bit) => VIEWS_TEXT.test(bit) || DATE_TEXT.test(bit))) {
+      channel = t
+      continue
+    }
+    for (const bit of bits) {
+      if (DATE_TEXT.test(bit)) published ||= bit
+      else if (live || VIEWS_TEXT.test(bit)) views ||= bit
+      else if (part.leadingIcon) views ||= counted(bit, 'view')
+      else if (labelled) published ||= bit
     }
   }
 
-  let duration = ''
-  try {
-    const ov = lockup.contentImage?.thumbnailViewModel?.overlays ?? []
-    for (const o of ov) {
-      const badges = o?.thumbnailBottomOverlayViewModel?.badges ?? []
-      for (const b of badges) {
-        const badge = b?.thumbnailBadgeViewModel
-        if (typeof badge === 'string') { duration = badge; break }
-        const text = extractText(badge)
-        if (text) { duration = text; break }
-      }
-      if (duration) break
-    }
-    if (!duration) duration = findDurationText(lockup)
-  } catch {}
+  const duration = badges.map(extractText).find(Boolean) ?? findDurationText(lockup)
 
   return {
     id: lockup.contentId,
@@ -706,32 +550,7 @@ export function vidFromLockup(lockup: any): Video | null {
     views,
     published,
     duration,
-    verified: false,
-    live: lockup.contentType === 'LOCKUP_CONTENT_TYPE_LIVE_STREAM',
-  }
-}
-
-function vidFromDOM(el: Element): Video | null {
-  const link = el.querySelector<HTMLAnchorElement>(
-    'a#video-title, #video-title a, a#video-title-link, a[href*="/watch?v="], a[href*="/shorts/"]'
-  )
-  const title = link?.getAttribute('title')?.trim() ?? link?.textContent?.trim() ?? ''
-  const href = link?.getAttribute('href') ?? ''
-  const idMatch = href.match(/[?&]v=([\w-]{11})|\/shorts\/([\w-]{11})/)
-  if (!idMatch) return null
-  const id = idMatch[1] ?? idMatch[2]
-  const channelEl = el.querySelector('ytd-channel-name a, ytd-channel-name yt-formatted-string, [aria-label^="Go to channel"]')
-  const channel = channelEl?.getAttribute('aria-label')?.replace(/^Go to channel[:\s]+/i, '') ?? channelEl?.textContent?.trim() ?? ''
-  const meta = el.querySelector('#metadata-line, ytd-video-meta-block, yt-content-metadata-view-model')
-  const spans = meta ? Array.from(meta.querySelectorAll('span')) : []
-  const durEl = el.querySelector('ytd-thumbnail-overlay-time-status-renderer, yt-thumbnail-badge-view-model, yt-thumbnail-overlay-badge-view-model')
-  const dur = durEl?.textContent?.trim() ?? ''
-  return {
-    id, title, channel, channelId: '',
-    url: `/watch?v=${id}`,
-    views: spans[0]?.textContent?.trim() ?? '',
-    published: spans[1]?.textContent?.trim() ?? '',
-    duration: dur, verified: false, live: false,
+    live,
   }
 }
 
@@ -745,17 +564,6 @@ export function selectedTabContent(data: any): any {
   const tabs = data?.contents?.twoColumnBrowseResultsRenderer?.tabs ?? []
   const tab = tabs.find((t: any) => t?.tabRenderer?.selected) ?? tabs[0]
   return tab?.tabRenderer?.content ?? null
-}
-
-function extractLockupVideos(data: any): Video[] {
-  const c = selectedTabContent(data)
-  const items = c?.richGridRenderer?.contents ?? []
-  const out: Video[] = []
-  for (const item of items) {
-    const lockup = item?.richItemRenderer?.content?.lockupViewModel
-    if (lockup) { const v = vidFromLockup(lockup); if (v) out.push(v) }
-  }
-  return out
 }
 
 // History's date separators ("Today", "Yesterday", "Mar 5, 2026") live on the section
@@ -793,14 +601,6 @@ export function collectItemVideos(item: any, out: Video[], seen: Set<string>) {
     stampSection(out, start, sectionHeaderText(item.itemSectionRenderer))
     return
   }
-  else if (item.playlistVideoListRenderer?.contents) {
-    for (const sub of item.playlistVideoListRenderer.contents) collectItemVideos(sub, out, seen)
-    return
-  }
-  else if (item.gridRenderer?.items) {
-    for (const sub of item.gridRenderer.items) collectItemVideos(sub, out, seen)
-    return
-  }
   else if (item.reelShelfRenderer?.items) {
     // Everything in a reel shelf is a Short, whatever renderer shape it arrives in -
     // the flag is what lets /history bundle them instead of listing them one by one.
@@ -809,151 +609,29 @@ export function collectItemVideos(item: any, out: Video[], seen: Set<string>) {
     for (let i = start; i < out.length; i++) out[i].short = true
     return
   }
-  else if (item.richGridRenderer?.contents) {
-    for (const sub of item.richGridRenderer.contents) collectItemVideos(sub, out, seen)
-    return
+  else {
+    const nested = item.playlistVideoListRenderer?.contents ?? item.gridRenderer?.items ?? item.richGridRenderer?.contents
+    if (nested) { for (const sub of nested) collectItemVideos(sub, out, seen); return }
   }
   if (node && typeof node === 'object') {
-    let v: Video | null = null
-    if (node.videoRenderer) v = vidFromRenderer(node.videoRenderer)
-    else if (node.lockupViewModel) v = vidFromLockup(node.lockupViewModel)
-    else if (node.reelItemRenderer) v = vidFromReel(node.reelItemRenderer)
-    else if (node.shortsLockupViewModel) v = vidFromShortsLockup(node.shortsLockupViewModel)
-    else if (node.shortsLockupViewModelV2) v = vidFromShortsLockup(node.shortsLockupViewModelV2)
-    else if (node.gridVideoRenderer) v = vidFromRenderer(node.gridVideoRenderer)
-    else if (node.compactVideoRenderer) v = vidFromRenderer(node.compactVideoRenderer)
-    else if (node.playlistVideoRenderer) v = vidFromRenderer(node.playlistVideoRenderer)
-    else if (node.movieRenderer) v = vidFromRenderer(node.movieRenderer)
-    else if (node.watchCardCompactVideoRenderer) v = vidFromRenderer(node.watchCardCompactVideoRenderer)
+    const v = node.lockupViewModel ? vidFromLockup(node.lockupViewModel)
+      : node.reelItemRenderer ? vidFromReel(node.reelItemRenderer)
+      : vidFromShortsLockup(node.shortsLockupViewModel ?? node.shortsLockupViewModelV2)
+        ?? vidFromRenderer(node.videoRenderer ?? node.gridVideoRenderer ?? node.compactVideoRenderer
+          ?? node.playlistVideoRenderer ?? node.movieRenderer ?? node.watchCardCompactVideoRenderer)
     if (v && !seen.has(v.id)) { seen.add(v.id); out.push(v) }
   }
 }
 
-function collectFeedVideos(data: any): { videos: Video[]; itemKeys: Record<string, number> } {
-  const out: Video[] = []
-  const seen = new Set<string>()
-  const itemKeys: Record<string, number> = {}
+function extractFromData(data: any): Video[] {
   const content = selectedTabContent(data)
     ?? data?.contents?.twoColumnSearchResultsRenderer?.primaryContents
-  const walk = (parent: any) => {
-    if (!parent || typeof parent !== 'object') return
-    const items = parent.sectionListRenderer?.contents ?? parent.richGridRenderer?.contents ?? []
-    for (const item of items) {
-      if (!item || typeof item !== 'object') continue
-      if (item.itemSectionRenderer?.contents) {
-        const start = out.length
-        for (const sub of item.itemSectionRenderer.contents) {
-          const k = Object.keys(sub)[0]
-          if (k) itemKeys[k] = (itemKeys[k] ?? 0) + 1
-          collectItemVideos(sub, out, seen)
-        }
-        stampSection(out, start, sectionHeaderText(item.itemSectionRenderer))
-        continue
-      }
-      if (item.richSectionRenderer || item.richItemRenderer) {
-        const k = Object.keys(item)[0]
-        if (k) itemKeys[k] = (itemKeys[k] ?? 0) + 1
-        collectItemVideos(item, out, seen)
-        continue
-      }
-      const k = Object.keys(item)[0]
-      if (k) itemKeys[k] = (itemKeys[k] ?? 0) + 1
-      if (k === 'continuationItemRenderer' || k === 'continuationItemViewModel') continue
-      collectItemVideos(item, out, seen)
-    }
+  const out: Video[] = []
+  const seen = new Set<string>()
+  for (const item of content?.sectionListRenderer?.contents ?? content?.richGridRenderer?.contents ?? []) {
+    collectItemVideos(item, out, seen)
   }
-  walk(content)
-  return { videos: out, itemKeys }
-}
-
-function extractFromData(data: any): Video[] {
-  const { videos, itemKeys } = collectFeedVideos(data)
-  if (videos.length) {
-    const summary = Object.entries(itemKeys)
-      .sort((a, b) => b[1] - a[1])
-      .map(([k, n]) => `${k}x${n}`)
-      .join(', ')
-    log(`collectFeedVideos: ${videos.length} videos | item shapes: ${summary}`)
-    return videos
-  }
-
-  const attempts: ((d: any) => Video[])[] = [
-    (d) => {
-      const c = d?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
-      const items = c?.richGridRenderer?.contents ?? []
-      const out: Video[] = []
-      for (const item of items) {
-        const vr = item?.richItemRenderer?.content?.videoRenderer
-        if (vr?.videoId) { const v = vidFromRenderer(vr); if (v) out.push(v) }
-      }
-      return out
-    },
-    (d) => {
-      const c = d?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
-      const sections = c?.sectionListRenderer?.contents ?? []
-      const out: Video[] = []
-      for (const sec of sections) {
-        for (const item of (sec?.itemSectionRenderer?.contents ?? [])) {
-          const vr = item?.videoRenderer
-          if (vr?.videoId) { const v = vidFromRenderer(vr); if (v) out.push(v) }
-        }
-      }
-      return out
-    },
-    (d) => {
-      const sections = d?.contents?.twoColumnSearchResultsRenderer?.primaryContents
-        ?.sectionListRenderer?.contents ?? []
-      const out: Video[] = []
-      for (const sec of sections) {
-        for (const item of (sec?.itemSectionRenderer?.contents ?? [])) {
-          const vr = item?.videoRenderer
-          if (vr?.videoId) { const v = vidFromRenderer(vr); if (v) out.push(v) }
-        }
-      }
-      return out
-    },
-    (d) => {
-      const tabs = d?.contents?.twoColumnBrowseResultsRenderer?.tabs ?? []
-      const out: Video[] = []
-      for (const tab of tabs) {
-        const c = tab?.tabRenderer?.content
-        if (!c) continue
-        if (c.sectionListRenderer) {
-          for (const sec of (c.sectionListRenderer.contents ?? [])) {
-            for (const item of (sec?.itemSectionRenderer?.contents ?? [])) {
-              const vr = item?.videoRenderer
-              if (vr?.videoId && !out.find((x) => x.id === vr.videoId)) {
-                const v = vidFromRenderer(vr)
-                if (v) out.push(v)
-              }
-            }
-          }
-        }
-        if (c.richGridRenderer) {
-          for (const item of (c.richGridRenderer.contents ?? [])) {
-            const lockup = item?.richItemRenderer?.content?.lockupViewModel
-            if (lockup) { const v = vidFromLockup(lockup); if (v && !out.find((x) => x.id === v.id)) out.push(v) }
-          }
-        }
-      }
-      return out
-    },
-  ]
-
-  for (const fn of attempts) {
-    try {
-      const result = fn(data)
-      if (result.length) return result
-    } catch {}
-  }
-
-  const lockupVids = extractLockupVideos(data)
-  if (lockupVids.length) return lockupVids
-
-  const recurse = findVideoRenderers(data)
-  if (recurse.length) return recurse
-
-  return []
+  return out.length ? out : findVideoRenderers(data)
 }
 
 const VIDEO_RENDERER_KEYS = ['videoRenderer', 'compactVideoRenderer', 'gridVideoRenderer',
@@ -983,47 +661,6 @@ function findVideoRenderers(obj: any, depth = 0, maxDepth = 20, out: Video[] = [
   return out
 }
 
-function extractFromDOM(): Video[] {
-  const selectors = ['ytd-rich-item-renderer', 'ytd-video-renderer', 'ytd-grid-video-renderer',
-    'ytd-compact-video-renderer', 'ytd-playlist-video-renderer', 'yt-lockup-view-model',
-    'ytd-reel-item-renderer', 'ytm-shorts-lockup-view-model', 'ytm-shorts-lockup-view-model-v2']
-  const videos: Video[] = []
-  const seen = new Set<string>()
-  for (const sel of selectors) {
-    document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
-      const v = vidFromDOM(el)
-      if (v && !seen.has(v.id)) { seen.add(v.id); videos.push(v) }
-    })
-  }
-  return videos
-}
-
-async function fetchHTML(url: string): Promise<string | null> {
-  try {
-    const res = await fetch(url, { credentials: 'include', headers: { 'Accept': 'text/html,application/xhtml+xml' } })
-    return res.ok ? await res.text() : null
-  } catch { return null }
-}
-
-async function extractFromFetchedHTML(name: string): Promise<any> {
-  const html = await fetchHTML(location.href)
-  return html ? tryFindInText(html, name) : null
-}
-
-function getYTDataSync(name: string): any {
-  const fromScripts = extractFromScripts(name)
-  if (fromScripts) { log(`  found ${name} in script tags`); return fromScripts }
-  return null
-}
-
-async function getYTDataAsync(name: string): Promise<any> {
-  const fromBackground = await fetchDataViaBackground(name)
-  if (fromBackground) { log(`  ${name} from background bridge`); return fromBackground }
-  const fromFetch = await extractFromFetchedHTML(name)
-  if (fromFetch) { log(`  ${name} from fetch HTML`); return fromFetch }
-  return null
-}
-
 // YouTube ships two shapes for "there is more after this". The classic
 // continuationItemRenderer, and - on modern playlist pages - continuationItemViewModel,
 // whose token sits one level deeper, under its own nested continuationCommand.
@@ -1047,9 +684,7 @@ function isContinuationItem(node: any): boolean {
 }
 
 function extractContinuationToken(data: any): string | null {
-  try {
     const c = selectedTabContent(data)
-    if (!c) { log('  extractContinuationToken: no content'); return null }
     const rich = c?.richGridRenderer?.contents ?? []
     const last = rich[rich.length - 1]
     let token = continuationTokenOf(last)
@@ -1070,22 +705,17 @@ function extractContinuationToken(data: any): string | null {
       const lastPl = playlistItems[playlistItems.length - 1]
       token = continuationTokenOf(lastPl)
     }
-    log(`  extractContinuationToken => ${token ? token.slice(0,30)+'...' : 'null'}`)
     return token
-  } catch (e: any) { log(`  extractContinuationToken ERROR: ${e.message}`); return null }
 }
 
 function extractSearchContinuationToken(data: any): string | null {
-  try {
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents
-      ?.sectionListRenderer?.contents ?? []
-    for (const sec of sections) {
-      const token = continuationTokenOf(sec)
-      if (token) return token
-    }
-    log('  extractSearchContinuationToken: no continuation item found')
-    return null
-  } catch (e: any) { log(`  extractSearchContinuationToken ERROR: ${e.message}`); return null }
+  const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents
+    ?.sectionListRenderer?.contents ?? []
+  for (const sec of sections) {
+    const token = continuationTokenOf(sec)
+    if (token) return token
+  }
+  return null
 }
 
 function extractContinuationVideos(data: any): { videos: Video[]; token: string | null } {
@@ -1097,38 +727,9 @@ function extractContinuationVideos(data: any): { videos: Video[]; token: string 
       ?? data?.onResponseReceivedCommands ?? []
     log(`extractContinuationVideos: ${eps.length} endpoints`)
     for (const ep of eps) {
-      log(`  endpoint keys=${Object.keys(ep).join(',')}`)
       const appendAction = ep?.appendContinuationItemsAction
       if (appendAction) {
-        log(`  appendContinuationItemsAction keys=${Object.keys(appendAction).join(',')}`)
         const items = appendAction?.continuationItems ?? []
-        log(`  ${items.length} continuationItems`)
-        for (let i = 0; i < Math.min(items.length, 3); i++) {
-          const item = items[i]
-          log(`  item[${i}] keys=${Object.keys(item).join(',')}`)
-          const rsr = item?.richSectionRenderer
-          if (rsr) {
-            log(`    richSectionRenderer keys=${Object.keys(rsr).join(',')}`)
-            if (rsr.content) {
-              const ck = Object.keys(rsr.content)
-              log(`    rsr.content keys=${ck.join(',')}`)
-              // Dump backgroundPromoRenderer structure
-              if (rsr.content.backgroundPromoRenderer) {
-                const bpr = rsr.content.backgroundPromoRenderer
-                log(`    backgroundPromoRenderer keys=${Object.keys(bpr).join(',')}`)
-                // Dump all nested keys recursively (shallow)
-                for (const k of Object.keys(bpr)) {
-                  const v = bpr[k]
-                  if (v && typeof v === 'object') {
-                    log(`      ${k} type=object keys=${Object.keys(v).join(',')}`)
-                  } else {
-                    log(`      ${k}=${String(v).slice(0,60)}`)
-                  }
-                }
-              }
-            }
-          }
-        }
         // Reuse the same collector the initial page load uses. The previous loop only
         // understood richItemRenderer -> lockupViewModel, which is the home/channel
         // grid shape; history and subscriptions continue as sectionList/videoRenderer
@@ -1138,8 +739,6 @@ function extractContinuationVideos(data: any): { videos: Video[]; token: string 
           const next = continuationTokenOf(item)
           if (next) token = next
         }
-      } else {
-        log(`  no appendContinuationItemsAction found`)
       }
     }
   } catch (e: any) { log(`extractContinuationVideos ERROR: ${e.message}`) }
@@ -1147,16 +746,9 @@ function extractContinuationVideos(data: any): { videos: Video[]; token: string 
   return { videos, token }
 }
 
-async function tryBrowseAPI(browseId: string): Promise<Video[]> {
-  const data = await callInnerTube('browse', { browseId })
-  if (!data) return []
-  return extractFromData(data)
-}
-
 // Only routes listed here have a real feed URL. Anything else must fail loudly - see
 // fetchFreshData.
 const ROUTE_URLS: Record<string, string> = {
-  home: '/',
   subscriptions: '/feed/subscriptions',
   history: '/feed/history',
   'watch-later': '/playlist?list=WL',
@@ -1172,44 +764,19 @@ export function parseInitialData(text: string): any | null {
   return tryFindInText(text, 'ytInitialData')
 }
 
-// One place for "fetch a YouTube page and parse its ytInitialData". Six callers each had
-// their own copy of this, and only search sent a Range header - so the other five pulled
-// the whole multi-megabyte page. The Range window is now consistent, and a truncated body
-// (which can't be brace-matched, and used to surface as a silent empty feed) retries in
-// full instead of failing.
-const INITIAL_DATA_WINDOW = 400000
-
-async function fetchInitialData(path: string, label = path): Promise<any | null> {
+async function fetchInitialData(path: string, label = path): Promise<any> {
   const url = location.origin + path + (path.includes('?') ? '&' : '?') + 'df=' + Date.now()
-  const read = async (ranged: boolean) => {
-    const res = await fetch(url, {
-      credentials: 'include',
-      headers: ranged
-        ? { Accept: 'text/html', Range: `bytes=0-${INITIAL_DATA_WINDOW}` }
-        : { Accept: 'text/html' },
-    })
-    if (!res.ok && res.status !== 206) {
-      log(`fetchInitialData(${label}): HTTP ${res.status}`)
-      return { status: res.status, data: null as any }
-    }
-    const text = await res.text()
-    return { status: res.status, data: parseInitialData(text) }
-  }
   try {
-    const first = await read(true)
-    if (first.data) return first.data
-    // 206 means the server honoured the window, so a parse failure is most likely just
-    // truncation rather than a missing payload.
-    if (first.status !== 206) return null
-    log(`fetchInitialData(${label}): ytInitialData did not fit the range window, refetching in full`)
-    return (await read(false)).data
+    const res = await fetch(url, { credentials: 'include', headers: { Accept: 'text/html' } })
+    if (!res.ok) { log(`fetchInitialData(${label}): HTTP ${res.status}`); return null }
+    return parseInitialData(await res.text())
   } catch (e: any) {
     log(`fetchInitialData(${label}) ERROR: ${e.message}`)
     return null
   }
 }
 
-async function fetchFreshData(route = 'home'): Promise<{ videos: Video[]; token: string | null } | null> {
+export async function fetchFreshData(route: string): Promise<{ videos: Video[]; token: string | null } | null> {
   // No `|| '/'` fallback. That silently served the *homepage* for any unmapped route,
   // so /playlist?list=LL ("Liked") and /shorts/<id> rendered home-feed videos under a
   // Playlist/blank header - wrong content, presented as if it were right. Returning
@@ -1222,7 +789,7 @@ async function fetchFreshData(route = 'home'): Promise<{ videos: Video[]; token:
   // 3.3 MB on a real history feed. Home already read locally first via
   // extractPageVideosWithContinuation; the other feeds never did.
   if (location.pathname + location.search === path || location.pathname === path) {
-    const local = getYTDataSync('ytInitialData')
+    const local = extractFromScripts('ytInitialData')
     if (local) {
       const videos = extractFromData(local)
       if (videos.length) {
@@ -1234,13 +801,10 @@ async function fetchFreshData(route = 'home'): Promise<{ videos: Video[]; token:
 
   const d = await fetchInitialData(path, route)
   if (!d) return null
-  const t0 = d?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
-  log(`fetchFreshData(${route}): tab content keys: ${t0 ? Object.keys(t0).join(',') : 'none'}`)
   return { videos: extractFromData(d), token: extractContinuationToken(d) }
 }
 
 export async function fetchSearchResults(query: string): Promise<PageResult> {
-  diag.length = 0
   log(`=== fetchSearchResults: "${query}" ===`)
   if (!query.trim()) return emptyPageResult()
   const d = await fetchInitialData(`/results?search_query=${encodeURIComponent(query.trim())}`, 'search')
@@ -1263,45 +827,18 @@ export interface ChannelPageResult {
 }
 
 export async function fetchChannelPage(channelId: string): Promise<ChannelPageResult> {
-  diag.length = 0
   log(`=== fetchChannelPage: ${channelId} ===`)
   if (!channelId) return { channel: null, videos: [], continuation: null }
 
-  let channelFromAPI: Channel | null = null
-  let d: any = await fetchInitialData(`/channel/${channelId}/videos`, 'channel')
-
-  if (!d) {
-    const data = await callInnerTube('browse', { browseId: channelId })
-    if (!data) return { channel: null, videos: [], continuation: null }
-    d = data
-    channelFromAPI = extractChannelHeader(d)
-    if (channelFromAPI) channelFromAPI.joinedAt = extractJoinedDate(d)
-  }
-
-  if (!channelFromAPI) {
-    channelFromAPI = extractChannelHeader(d)
-    if (channelFromAPI) channelFromAPI.joinedAt = extractJoinedDate(d)
-  }
-  if (!channelFromAPI) {
-    const md = d?.metadata?.channelMetadataRenderer
-    if (md) {
-      channelFromAPI = {
-        id: channelId,
-        name: md.title ?? '',
-        handle: channelHandlePath(md.vanityChannelUrl),
-        subscribers: '',
-        videoCount: '',
-        description: md.shortDescription ?? '',
-        verified: false,
-      }
-    }
-  }
-
+  const d = await fetchInitialData(`/channel/${channelId}/videos`, 'channel')
+    ?? await callInnerTube('browse', { browseId: channelId })
+  if (!d) return { channel: null, videos: [], continuation: null }
+  const channel = extractChannelHeader(d)
   log(`browse header keys: ${Object.keys(d?.header ?? {}).join(', ')}`)
   const videos = extractFromData(d)
   const token = extractContinuationToken(d)
-  log(`fetchChannelPage: "${channelFromAPI?.name ?? ''}" ${videos.length} videos, token=${token ? 'yes' : 'no'}`)
-  return { channel: channelFromAPI, videos, continuation: token }
+  log(`fetchChannelPage: "${channel?.name ?? ''}" ${videos.length} videos, token=${token ? 'yes' : 'no'}`)
+  return { channel, videos, continuation: token }
 }
 
 // Paginates any browse feed - home, subscriptions, history, watch-later, channel -
@@ -1322,66 +859,30 @@ export interface PlaylistItem {
 
 function playlistFromLockup(lockup: any): PlaylistItem | null {
   if (!lockup?.contentId) return null
-  if (lockup.contentType && lockup.contentType !== 'LOCKUP_CONTENT_TYPE_PLAYLIST') return null
+  if (!PLAYLIST_LOCKUP.test(lockup.contentType ?? '')) return null
   const lmv = lockup.metadata?.lockupMetadataViewModel
   const title = extractText(lmv?.title?.content)
   if (!title) return null
-  const rows = lmv?.metadata?.contentMetadataViewModel?.metadataRows ?? []
-  let videoCount = ''
-  for (const row of rows) {
-    for (const part of row?.metadataParts ?? []) {
-      const t = extractText(part?.text)
-      if (t && /video/i.test(t)) { videoCount = t; break }
-    }
-    if (videoCount) break
-  }
+  const videoCount = findIn(lockup.contentImage, (o) => extractText(o.thumbnailBadgeViewModel)) ?? ''
   return { id: lockup.contentId, title, videoCount, url: lockupUrl(lockup) }
 }
 
 function playlistFromGridRenderer(r: any): PlaylistItem | null {
   const id = r?.playlistId
   if (!id) return null
-  const title = r.title?.simpleText ?? r.title?.runs?.map((x: any) => x.text).join('') ?? ''
+  const title = extractText(r.title)
   if (!title) return null
-  const videoCount = r.videoCountText?.runs?.map((x: any) => x.text).join('') ?? r.videoCountShortText?.simpleText ?? ''
+  const videoCount = extractText(r.videoCountText) || extractText(r.videoCountShortText)
   return { id, title, videoCount, url: `/playlist?list=${id}` }
 }
 
-function collectPlaylistItems(item: any, out: PlaylistItem[], seen: Set<string>) {
-  if (!item || typeof item !== 'object') return
-  if (isContinuationItem(item)) return
-  if (item.itemSectionRenderer?.contents) {
-    for (const sub of item.itemSectionRenderer.contents) collectPlaylistItems(sub, out, seen)
-    return
-  }
-  if (item.gridRenderer?.items) {
-    for (const sub of item.gridRenderer.items) collectPlaylistItems(sub, out, seen)
-    return
-  }
-  if (item.richItemRenderer) {
-    const lockup = item.richItemRenderer.content?.lockupViewModel
-    const p = lockup ? playlistFromLockup(lockup) : null
-    if (p && !seen.has(p.id)) { seen.add(p.id); out.push(p) }
-    return
-  }
-  if (item.gridPlaylistRenderer) {
-    const p = playlistFromGridRenderer(item.gridPlaylistRenderer)
-    if (p && !seen.has(p.id)) { seen.add(p.id); out.push(p) }
-    return
-  }
-  if (item.lockupViewModel) {
-    const p = playlistFromLockup(item.lockupViewModel)
-    if (p && !seen.has(p.id)) { seen.add(p.id); out.push(p) }
-  }
-}
-
 export function extractChannelPlaylists(data: any): PlaylistItem[] {
-  const content = selectedTabContent(data)
-  const items = content?.sectionListRenderer?.contents ?? content?.richGridRenderer?.contents ?? []
-  const out: PlaylistItem[] = []
-  const seen = new Set<string>()
-  for (const item of items) collectPlaylistItems(item, out, seen)
-  return out
+  const out = new Map<string, PlaylistItem>()
+  findIn(selectedTabContent(data), (o) => {
+    const p = playlistFromLockup(o.lockupViewModel) ?? playlistFromGridRenderer(o.gridPlaylistRenderer)
+    if (p && !out.has(p.id)) out.set(p.id, p)
+  })
+  return [...out.values()]
 }
 
 export async function fetchChannelPlaylists(channelId: string): Promise<PlaylistItem[]> {
@@ -1403,22 +904,15 @@ export interface SavePlaylist {
 
 // Matches on shape (a playlistId next to a containsSelectedVideos state) rather than on
 // the wrapper key, so the renderer -> viewModel renames YouTube keeps doing don't break it.
-function collectAddToOptions(node: any, out: SavePlaylist[], seen: Set<string>, depth = 0) {
-  if (!node || typeof node !== 'object' || depth > 12) return
-  if (Array.isArray(node)) {
-    for (const n of node) collectAddToOptions(n, out, seen, depth + 1)
-    return
-  }
-  if (typeof node.playlistId === 'string' && node.containsSelectedVideos !== undefined) {
-    const title = extractText(node.title)
-    if (title && !seen.has(node.playlistId)) {
-      seen.add(node.playlistId)
-      // 'ALL' | 'SOME' | 'NONE' - one video is selected here, so only ALL means saved.
-      out.push({ id: node.playlistId, title, saved: node.containsSelectedVideos === 'ALL' })
-    }
-    return
-  }
-  for (const k of Object.keys(node)) collectAddToOptions(node[k], out, seen, depth + 1)
+function addToOptions(data: any): SavePlaylist[] {
+  const out = new Map<string, SavePlaylist>()
+  findIn(data, (o) => {
+    if (typeof o.playlistId !== 'string' || o.containsSelectedVideos === undefined) return
+    const title = extractText(o.title)
+    // 'ALL' | 'SOME' | 'NONE' - one video is selected here, so only ALL means saved.
+    if (title && !out.has(o.playlistId)) out.set(o.playlistId, { id: o.playlistId, title, saved: o.containsSelectedVideos === 'ALL' })
+  })
+  return [...out.values()]
 }
 
 // Every playlist this video can be saved to - Watch later, Liked-style system lists and
@@ -1428,8 +922,7 @@ export async function fetchSavePlaylists(videoId: string): Promise<SavePlaylist[
     videoIds: [videoId],
     excludeWatchLater: false,
   })
-  const out: SavePlaylist[] = []
-  if (data) collectAddToOptions(data, out, new Set())
+  const out = addToOptions(data)
   if (out.length) return out
 
   log('fetchSavePlaylists: no add-to options in response, falling back to the playlists feed')
@@ -1482,12 +975,6 @@ export async function setVideoInPlaylist(
   return true
 }
 
-export async function fetchLikedPlaylist(): Promise<{ videos: Video[]; token: string | null }> {
-  const d = await fetchInitialData('/playlist?list=LL', 'liked')
-  if (!d) return { videos: [], token: null }
-  return { videos: extractFromData(d), token: extractContinuationToken(d) }
-}
-
 export interface PlaylistPageResult {
   title: string
   videos: Video[]
@@ -1499,36 +986,8 @@ export async function fetchPlaylistPage(playlistId: string): Promise<PlaylistPag
   const d = await fetchInitialData(`/playlist?list=${encodeURIComponent(playlistId)}`, 'playlist')
   if (!d) return { title: '', videos: [], token: null }
   const title =
-    d?.header?.playlistHeaderRenderer?.title?.simpleText ??
-    d?.header?.playlistHeaderRenderer?.title?.runs?.map((r: any) => r.text).join('') ??
-    d?.metadata?.playlistMetadataRenderer?.title ??
-    ''
+    extractText(d?.header?.playlistHeaderRenderer?.title) || (d?.metadata?.playlistMetadataRenderer?.title ?? '')
   return { title, videos: extractFromData(d), token: extractContinuationToken(d) }
-}
-
-export async function fetchContinuation(token: string, route = 'home', searchQuery = '', channelId = ''): Promise<{ videos: Video[]; token: string | null; items?: SearchItem[] }> {
-  if (route === 'search') {
-    if (token) return fetchSearchContinuation(token)
-    const q = searchQuery || (new URLSearchParams(location.search).get('search_query') ?? '')
-    const result = await fetchSearchResults(q)
-    log(`fetchContinuation(search): got ${result.videos.length} videos, token=${result.continuation ? 'yes' : 'no'}`)
-    return { videos: result.videos, token: result.continuation, items: result.items }
-  }
-  if (route === 'channel') {
-    if (token) return fetchBrowseContinuation(token)
-    const result = await fetchChannelPage(channelId)
-    if (!result) return { videos: [], token: null }
-    return { videos: result.videos, token: result.continuation }
-  }
-  // Every other browse feed paginates the same way the channel feed does. Without
-  // this, the fall-through below re-fetched page 1 on every scroll: its videos all
-  // deduped away in appendVideos, so the page never grew, so the bottom-of-feed
-  // check stayed true and fired another full-page fetch on the next scroll event.
-  if (token) return fetchBrowseContinuation(token)
-  const result = await fetchFreshData(route)
-  if (!result) return { videos: [], token: null }
-  log(`fetchContinuation: got ${result.videos.length} videos for ${route}, token=${result.token ? 'yes' : 'no'}`)
-  return result
 }
 
 // Search pages page through the `search` endpoint, not `browse`, and hand their items
@@ -1537,9 +996,9 @@ export async function fetchContinuation(token: string, route = 'home', searchQue
 // deduped away, so scroll-loading marked the feed exhausted after a single wasted fetch.
 export async function fetchSearchContinuation(
   token: string
-): Promise<{ videos: Video[]; items: SearchItem[]; token: string | null }> {
+): Promise<{ items: SearchItem[]; token: string | null }> {
   const data = await callInnerTube('search', { continuation: token })
-  if (!data) return { videos: [], items: [], token: null }
+  if (!data) return { items: [], token: null }
   const sink = newSearchItemSink()
   let next: string | null = null
   const commands = data.onResponseReceivedCommands ?? data.onResponseReceivedActions ?? []
@@ -1549,9 +1008,8 @@ export async function fetchSearchContinuation(
       next = continuationTokenOf(ci) ?? next
     }
   }
-  const videos = sink.items.flatMap((i) => (i.kind === 'video' ? [i.video] : []))
   log(`fetchSearchContinuation: ${sink.items.length} items, token=${next ? 'yes' : 'no'}`)
-  return { videos, items: sink.items, token: next }
+  return { items: sink.items, token: next }
 }
 
 export interface PageResult {
@@ -1566,28 +1024,11 @@ function emptyPageResult(): PageResult {
 }
 
 export async function extractPageVideosWithContinuation(): Promise<PageResult> {
-  diag.length = 0
 
-  const syncData = getYTDataSync('ytInitialData')
+  const syncData = extractFromScripts('ytInitialData')
   if (syncData) {
     const videos = extractFromData(syncData)
     const token = extractContinuationToken(syncData)
-    // Log background promo details
-    try {
-      const items = syncData?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.richGridRenderer?.contents ?? []
-      const types = items.map((item: any) => Object.keys(item)[0])
-      log(`richGrid items (${items.length}): ${types.join(', ')}`)
-      const firstRi = items[0]?.richItemRenderer
-      if (firstRi) {
-        const ck = firstRi.content ? Object.keys(firstRi.content).join(',') : 'no content'
-        log(`  first richItemRenderer content keys=${ck}`)
-      }
-      const last = items[items.length - 1]
-      if (last?.continuationItemRenderer?.continuationEndpoint?.continuationCommand) {
-        const cmd = last.continuationItemRenderer.continuationEndpoint.continuationCommand
-        log(`  continuation token prefix=${cmd.token.slice(0,40)} request=${cmd.request ? cmd.request.slice(0,40) : 'none'}`)
-      }
-    } catch {}
     if (videos.length) return { videos, channels: [], continuation: token }
   }
 
@@ -1598,18 +1039,8 @@ export async function extractPageVideosWithContinuation(): Promise<PageResult> {
     if (videos.length) return { videos, channels: [], continuation: token }
   }
 
-  const asyncData = await getYTDataAsync('ytInitialData')
-  if (asyncData) {
-    const videos = extractFromData(asyncData)
-    const token = extractContinuationToken(asyncData)
-    if (videos.length) return { videos, channels: [], continuation: token }
-  }
-
-  const domVideos = extractFromDOM()
-  return { videos: domVideos, channels: [], continuation: null }
+  return { videos: [], channels: [], continuation: null }
 }
-
-
 
 // YouTube serves a 200 for dead videos, playlists and channels and reports the
 // failure inside the page payload instead: playabilityStatus for /watch, an ERROR
@@ -1625,14 +1056,14 @@ export function extractPageError(): string | null {
     ? extractFromScripts('ytInitialPlayerResponse')?.playabilityStatus
     : null
   if (ps && (ps.status === 'ERROR' || ps.status === 'UNPLAYABLE' || ps.status === 'LOGIN_REQUIRED')) {
-    return nodeText(ps.reason) || nodeText(ps.messages?.[0]) || 'This video is unavailable.'
+    return extractText(ps.reason) || extractText(ps.messages?.[0]) || 'This video is unavailable.'
   }
   const data = extractFromScripts('ytInitialData')
   for (const a of data?.alerts ?? []) {
     const r = a?.alertRenderer ?? a?.alertWithButtonRenderer
     // INFO alerts are ordinary (a real playlist page carries one) - only ERROR counts.
     if (r?.type !== 'ERROR') continue
-    const t = nodeText(r.text)
+    const t = extractText(r.text)
     if (t) return t
   }
   // Signed in, a dead playlist comes back as a normal-looking page with neither an
@@ -1645,63 +1076,35 @@ export function extractPageError(): string | null {
   return null
 }
 
-export function nodeText(n: any): string {
-  if (typeof n === 'string') return n
-  return n?.simpleText ?? n?.runs?.map((x: any) => x.text).join('') ?? ''
-}
-
-export function extractWatchData(): WatchData {
+export function extractWatchData(): Video {
   const pr = extractFromScripts('ytInitialPlayerResponse')
   if (pr?.videoDetails) {
     const d = pr.videoDetails
     const mf = pr.microformat?.playerMicroformatRenderer
     return {
-      video: {
-        id: d.videoId ?? '', title: d.title ?? '', channel: d.author ?? '',
-        channelId: d.channelId ?? '', url: `/watch?v=${d.videoId ?? ''}`,
-        views: d.viewCount ?? '', published: mf?.publishDate ?? '',
-        duration: fmtSec(parseInt(d.lengthSeconds ?? '0')), verified: true,
-        live: d.isLive ?? false, description: d.shortDescription ?? '',
-      },
-      playerReady: true,
+      id: d.videoId ?? '', title: d.title ?? '', channel: d.author ?? '',
+      channelId: d.channelId ?? '', url: `/watch?v=${d.videoId ?? ''}`,
+      views: d.viewCount ?? '', published: mf?.publishDate ?? '',
+      duration: '', live: d.isLive ?? false, description: d.shortDescription ?? '',
     }
   }
   const titleEl = document.querySelector('h1 yt-formatted-string')
   const channelEl = document.querySelector('ytd-channel-name yt-formatted-string a')
   const viewEl = document.querySelector('ytd-video-view-count-renderer span, span[itemprop="interactionStatistic"] span')
   return {
-    video: {
-      id: new URLSearchParams(location.search).get('v') ?? '',
-      title: titleEl?.textContent?.trim() ?? '',
-      channel: channelEl?.textContent?.trim() ?? '',
-      channelId: '', url: location.href,
-      views: viewEl?.textContent?.trim() ?? '',
-      published: '', duration: '', verified: false, live: false,
-    },
-    playerReady: !!document.querySelector('#movie_player, #player-container, #player'),
+    id: new URLSearchParams(location.search).get('v') ?? '',
+    title: titleEl?.textContent?.trim() ?? '',
+    channel: channelEl?.textContent?.trim() ?? '',
+    channelId: '', url: location.href,
+    views: viewEl?.textContent?.trim() ?? '',
+    published: '', duration: '', live: false,
   }
-}
-
-// Callers hand this parseInt(videoDetails.lengthSeconds), which is NaN whenever that
-// field is missing or non-numeric - and the result went straight to the screen, so a
-// video could display a duration of "NaN:NaN". Fractional input leaked its float too
-// ("1:30.700000000000003"). An unusable input has no honest duration to show, so it
-// renders as nothing rather than as garbage.
-export function fmtSec(s: number): string {
-  if (!Number.isFinite(s) || s < 0) return ''
-  const total = Math.floor(s)
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  const sec = total % 60
-  if (h) return `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`
-  return `${m}:${String(sec).padStart(2,'0')}`
 }
 
 export interface CommentItem {
   author: string
   time: string
   text: string
-  likes: string
   likesLiked: string
   likesNotliked: string
   commentId: string | null
@@ -1722,88 +1125,32 @@ export interface CommentItem {
 
 export function localComment(author: string, text: string): CommentItem {
   return {
-    author, time: 'now', text, likes: '', likesLiked: '', likesNotliked: '',
+    author, time: 'now', text, likesLiked: '', likesNotliked: '',
     commentId: null, stateKey: null, liked: false, likeAction: null, unlikeAction: null,
     replyParams: null, replyCount: 0, repliesToken: null, signedOut: false, justPosted: true,
   }
 }
 
-function findCommentThreads(obj: any, out: any[] = [], depth = 0): any[] {
-  if (depth > 25 || typeof obj !== 'object' || obj === null) return out
-  if (Array.isArray(obj)) {
-    for (const item of obj) findCommentThreads(item, out, depth + 1)
-    return out
-  }
-  if (obj.commentThreadRenderer) {
-    out.push(obj.commentThreadRenderer)
-    return out
-  }
-  for (const key of Object.keys(obj)) {
-    findCommentThreads(obj[key], out, depth + 1)
-  }
-  return out
-}
-
-function findCommentsHeader(obj: any, depth = 0): any {
-  if (depth > 25 || typeof obj !== 'object' || obj === null) return null
-  if (Array.isArray(obj)) {
-    for (const item of obj) {
-      const h = findCommentsHeader(item, depth + 1)
-      if (h) return h
-    }
-    return null
-  }
-  if (obj.commentsHeaderRenderer) return obj.commentsHeaderRenderer
-  if (obj.commentsEntryPointHeaderRenderer) return obj.commentsEntryPointHeaderRenderer
-  for (const key of Object.keys(obj)) {
-    const h = findCommentsHeader(obj[key], depth + 1)
-    if (h) return h
+// First truthy `pick` over every object in a payload, parents before children. YouTube
+// moves renderers between wrappers, so these are looked up by key rather than by path.
+function findIn(v: any, pick: (o: any) => any, depth = 0): any {
+  if (depth > 25 || typeof v !== 'object' || v === null) return null
+  const hit = Array.isArray(v) ? null : pick(v)
+  if (hit) return hit
+  for (const x of Object.values(v)) {
+    const r = findIn(x, pick, depth + 1)
+    if (r) return r
   }
   return null
 }
 
-function findCommentViewModels(obj: any, out: any[] = [], depth = 0): any[] {
-  if (depth > 25 || typeof obj !== 'object' || obj === null) return out
-  if (Array.isArray(obj)) {
-    for (const item of obj) findCommentViewModels(item, out, depth + 1)
-    return out
-  }
-  if (obj.commentViewModel) {
-    out.push(obj.commentViewModel)
-    return out
-  }
-  for (const key of Object.keys(obj)) {
-    findCommentViewModels(obj[key], out, depth + 1)
-  }
-  return out
-}
-
-function findAllMutations(obj: any, out: any[] = [], depth = 0): any[] {
-  if (depth > 25 || typeof obj !== 'object' || obj === null) return out
-  if (Array.isArray(obj)) {
-    for (const item of obj) findAllMutations(item, out, depth + 1)
-    return out
-  }
-  if (obj.entityKey && obj.payload && typeof obj.payload === 'object') {
-    out.push(obj)
-    return out
-  }
-  for (const key of Object.keys(obj)) {
-    findAllMutations(obj[key], out, depth + 1)
-  }
-  return out
-}
-
-function buildPayloadMap(mutations: any[], payloadKey: string): Map<string, any> {
+function payloadsIn(data: any, payloadKey: string): Map<string, any> {
   const map = new Map<string, any>()
-  for (const m of mutations) {
-    const payload = m.payload?.[payloadKey]
-    if (m.entityKey && payload) map.set(m.entityKey, payload)
-  }
+  findIn(data, (o) => { if (o.entityKey && o.payload?.[payloadKey]) map.set(o.entityKey, o.payload[payloadKey]) })
   return map
 }
 
-type CommentEntityBase = Pick<CommentItem, 'author' | 'time' | 'text' | 'likes' | 'likesLiked' | 'likesNotliked'>
+type CommentEntityBase = Pick<CommentItem, 'author' | 'time' | 'text' | 'likesLiked' | 'likesNotliked'>
 
 function parseCommentEntity(p: any): CommentEntityBase | null {
   const text = p?.properties?.content?.content ?? ''
@@ -1814,27 +1161,9 @@ function parseCommentEntity(p: any): CommentEntityBase | null {
     author: p?.author?.displayName ?? 'Unknown',
     time: p?.properties?.publishedTime ?? '',
     text,
-    likes: likesNotliked && likesNotliked !== '0' ? likesNotliked : (likesLiked && likesLiked !== '0' ? likesLiked : ''),
     likesLiked: likesLiked && likesLiked !== '0' ? likesLiked : '',
     likesNotliked: likesNotliked && likesNotliked !== '0' ? likesNotliked : '',
   }
-}
-
-function findByKeyDeep(obj: any, targetKey: string, maxDepth: number, depth = 0): any {
-  if (depth > maxDepth || !obj || typeof obj !== 'object') return null
-  if (Array.isArray(obj)) {
-    for (const item of obj) {
-      const r = findByKeyDeep(item, targetKey, maxDepth, depth + 1)
-      if (r !== null) return r
-    }
-    return null
-  }
-  if (obj[targetKey] !== undefined) return obj[targetKey]
-  for (const key of Object.keys(obj)) {
-    const r = findByKeyDeep(obj[key], targetKey, maxDepth, depth + 1)
-    if (r !== null) return r
-  }
-  return null
 }
 
 // Endpoint-command objects on the engagement toolbar surface entity are shaped
@@ -1861,7 +1190,7 @@ function commandFromSurface(surface: any, name: string): string | null {
   // levels down inside dialog/button renderers (which also embed an unrelated emoji picker
   // full of its own "params" fields), so we search specifically for that unique key name
   // rather than doing a generic deep scan that could pick up the wrong "params" value.
-  const replyEndpoint = findByKeyDeep(cmd, 'createCommentReplyEndpoint', 15)
+  const replyEndpoint = findIn(cmd, (o) => o.createCommentReplyEndpoint)
   if (typeof replyEndpoint?.createReplyParams === 'string' && replyEndpoint.createReplyParams) {
     return replyEndpoint.createReplyParams
   }
@@ -1869,20 +1198,12 @@ function commandFromSurface(surface: any, name: string): string | null {
   return null
 }
 
-function tokenFromContinuationItemRenderer(cir: any): string | null {
-  return (
-    cir?.continuationEndpoint?.continuationCommand?.token ??
-    cir?.button?.buttonRenderer?.command?.continuationCommand?.token ??
-    null
-  )
-}
-
 function findRepliesToken(repliesRenderer: any): string | null {
   if (!repliesRenderer) return null
   for (const arr of [repliesRenderer.subThreads, repliesRenderer.contents]) {
     if (!Array.isArray(arr)) continue
     for (const entry of arr) {
-      const token = tokenFromContinuationItemRenderer(entry?.continuationItemRenderer)
+      const token = continuationTokenOf(entry)
       if (token) return token
     }
   }
@@ -1940,7 +1261,6 @@ function commentItemFromThread(
 
   return {
     ...base,
-    likes: liked ? base.likesLiked : base.likesNotliked,
     commentId,
     stateKey,
     liked,
@@ -1954,34 +1274,8 @@ function commentItemFromThread(
   }
 }
 
-function logCommentStructure(data: any) {
-  const keys = new Set<string>()
-  const walk = (o: any, depth: number) => {
-    if (depth > 8 || typeof o !== 'object' || o === null || keys.size >= 25) return
-    if (Array.isArray(o)) {
-      for (const x of o) walk(x, depth + 1)
-      return
-    }
-    for (const k of Object.keys(o)) {
-      if (/comment/i.test(k)) {
-        if (!keys.has(k)) {
-          keys.add(k)
-          const v = o[k]
-          const shape = v && typeof v === 'object' ? Object.keys(v).join(',') : String(v).slice(0, 50)
-          log(`  [comment key] ${k} => ${shape}`)
-        }
-      }
-      walk(o[k], depth + 1)
-    }
-  }
-  walk(data, 0)
-}
-
 function parseCommentRenderer(c: any): CommentEntityBase | null {
-  const text =
-    c?.contentText?.runs?.map((r: any) => r.text).join('') ??
-    c?.contentText?.simpleText ??
-    ''
+  const text = extractText(c?.contentText)
   if (!text) return null
   const likes = c?.voteCount?.simpleText ?? ''
   const likeVal = likes && likes !== '0' ? likes : ''
@@ -1989,7 +1283,6 @@ function parseCommentRenderer(c: any): CommentEntityBase | null {
     author: c?.authorText?.simpleText ?? 'Unknown',
     time: c?.publishedTimeText?.simpleText ?? '',
     text,
-    likes: likeVal,
     likesLiked: likeVal,
     likesNotliked: likeVal,
   }
@@ -2010,122 +1303,33 @@ export function parseCountText(t: string): string {
 
 function extractCommentsFromObject(data: any): { count: string; comments: CommentItem[] } {
   const comments: CommentItem[] = []
-  const header = findCommentsHeader(data)
-  const countText =
-    header?.commentsCount?.runs?.map((r: any) => r.text).join('') ??
-    header?.commentsCount?.simpleText ??
-    header?.countText?.simpleText ??
-    header?.countText?.runs?.map((r: any) => r.text).join('') ??
-    ''
-  const count = parseCountText(countText)
+  const header = findIn(data, (o) => o.commentsHeaderRenderer ?? o.commentsEntryPointHeaderRenderer)
+  const count = parseCountText(extractText(header?.commentsCount ?? header?.countText))
 
-  const mutations = findAllMutations(data)
-  const contentEntities = buildPayloadMap(mutations, 'commentEntityPayload')
-  const stateEntities = buildPayloadMap(mutations, 'engagementToolbarStateEntityPayload')
-  const surfaceEntities = buildPayloadMap(mutations, 'engagementToolbarSurfaceEntityPayload')
-
-  for (const t of findCommentThreads(data)) {
+  const contentEntities = payloadsIn(data, 'commentEntityPayload')
+  const stateEntities = payloadsIn(data, 'engagementToolbarStateEntityPayload')
+  const surfaceEntities = payloadsIn(data, 'engagementToolbarSurfaceEntityPayload')
+  const add = (t: any) => {
     const item = commentItemFromThread(t, contentEntities, stateEntities, surfaceEntities)
     if (item) comments.push(item)
   }
-  if (comments.length === 0) {
-    for (const vm of findCommentViewModels(data)) {
-      const item = commentItemFromThread({ commentViewModel: vm }, contentEntities, stateEntities, surfaceEntities)
-      if (item) comments.push(item)
-    }
-  }
+  findIn(data, (o) => { if (o.commentThreadRenderer) add(o.commentThreadRenderer) })
+  if (!comments.length) findIn(data, (o) => { if (o.commentViewModel?.commentKey) add(o) })
   return { count, comments }
 }
 
 function findCommentsContinuation(data: any): string | null {
-  const walk = (o: any, depth = 0): string | null => {
-    if (depth > 25 || typeof o !== 'object' || o === null) return null
-    if (Array.isArray(o)) {
-      for (const item of o) {
-        const t = walk(item, depth + 1)
-        if (t) return t
-      }
-      return null
-    }
-    if ((o.header?.commentsHeaderRenderer || o.commentsHeaderRenderer) && Array.isArray(o.contents)) {
-      const token = o.contents[0]?.continuationItemRenderer?.continuationEndpoint
-        ?.continuationCommand?.token
-      if (token) return token
-    }
-    for (const key of Object.keys(o)) {
-      const t = walk(o[key], depth + 1)
-      if (t) return t
-    }
-    return null
-  }
-  return walk(data)
+  return findIn(data, (o) => (o.header?.commentsHeaderRenderer || o.commentsHeaderRenderer) && continuationTokenOf(o.contents?.[0]))
 }
 
 function findNextCommentsToken(data: any): string | null {
-  const walk = (o: any, depth = 0): string | null => {
-    if (depth > 25 || typeof o !== 'object' || o === null) return null
-    if (Array.isArray(o)) {
-      for (const item of o) {
-        const t = walk(item, depth + 1)
-        if (t) return t
-      }
-      return null
-    }
-    if (Array.isArray(o.continuationItems)) {
-      const items = o.continuationItems
-      if (items.some((x: any) => x.commentThreadRenderer)) {
-        const cont = items.find((x: any) => x.continuationItemRenderer)
-        if (cont) {
-          const token = tokenFromContinuationItemRenderer(cont.continuationItemRenderer)
-          if (token) return token
-        }
-      }
-    }
-    for (const key of Object.keys(o)) {
-      const t = walk(o[key], depth + 1)
-      if (t) return t
-    }
-    return null
-  }
-  return walk(data)
+  return findIn(data, ({ continuationItems: items }) => Array.isArray(items)
+    && items.some((x) => x.commentThreadRenderer)
+    && continuationTokenOf(items.find((x) => x.continuationItemRenderer)))
 }
 
 function findCreateCommentParams(data: any): string | null {
-  const walk = (o: any, depth = 0): string | null => {
-    if (depth > 15 || typeof o !== 'object' || o === null) return null
-    if (Array.isArray(o)) {
-      for (const item of o) {
-        const r = walk(item, depth + 1)
-        if (r) return r
-      }
-      return null
-    }
-    if (typeof o.createCommentParams === 'string') return o.createCommentParams
-    for (const key of Object.keys(o)) {
-      const r = walk(o[key], depth + 1)
-      if (r) return r
-    }
-    return null
-  }
-  return walk(data)
-}
-
-function logCommentBoxState(data: any): void {
-  const walk = (o: any, depth = 0): void => {
-    if (depth > 15 || typeof o !== 'object' || o === null) return
-    if (Array.isArray(o)) {
-      for (const item of o) walk(item, depth + 1)
-      return
-    }
-    if (o.commentSimpleboxRenderer) {
-      if (o.commentSimpleboxRenderer.prepareAccountEndpoint)
-        log('  comment box: signed-out variant (sign in required)')
-      else log('  comment box: present')
-      return
-    }
-    for (const key of Object.keys(o)) walk(o[key], depth + 1)
-  }
-  walk(data)
+  return findIn(data, (o) => typeof o.createCommentParams === 'string' && o.createCommentParams)
 }
 
 export interface CommentsPageResult {
@@ -2142,110 +1346,33 @@ export interface CommentsPageResult {
 // ytInitialData, or as the entire continuation payload from the next API. Matched
 // structurally: the message text itself is localized, so reading it would only work in
 // English.
-export function commentsDisabledIn(data: any): boolean {
-  let found = false
-  const walk = (o: any, depth = 0): void => {
-    if (found || depth > 15 || typeof o !== 'object' || o === null) return
-    if (Array.isArray(o)) {
-      for (const x of o) walk(x, depth + 1)
-      return
-    }
+function commentsDisabledIn(data: any): boolean {
+  return !!findIn(data, (o) => {
     const sec = o.itemSectionRenderer
-    if (sec?.sectionIdentifier === 'comment-item-section') {
-      const contents = sec.contents ?? []
-      if (contents.some((c: any) => c?.messageRenderer)) { found = true; return }
-    }
-    const items = o.reloadContinuationItemsCommand?.continuationItems
-      ?? o.appendContinuationItemsAction?.continuationItems
-    if (Array.isArray(items) && items.some((i: any) => i?.messageRenderer)
-      && !items.some((i: any) => i?.commentThreadRenderer)) { found = true; return }
-    for (const key of Object.keys(o)) walk(o[key], depth + 1)
-  }
-  walk(data)
-  return found
+    if (sec?.sectionIdentifier === 'comment-item-section' && sec.contents?.some((c: any) => c?.messageRenderer)) return true
+    const items = (o.reloadContinuationItemsCommand ?? o.appendContinuationItemsAction)?.continuationItems
+    return Array.isArray(items) && items.some((i) => i?.messageRenderer) && !items.some((i) => i?.commentThreadRenderer)
+  })
 }
+
+const NO_COMMENTS: CommentsPageResult = { count: '', comments: [], token: null, createParams: null, disabled: false }
 
 export async function extractCommentsFromPage(): Promise<CommentsPageResult> {
-  const sync = extractFromScripts('ytInitialData')
-  if (sync) {
-    log('  ytInitialData found in scripts')
-    const r = extractCommentsFromObject(sync)
-    log(`  sync data: count='${r.count}' comments=${r.comments.length}`)
-    if (r.comments.length) {
-      return {
-        ...r,
-        token: findNextCommentsToken(sync),
-        createParams: findCreateCommentParams(sync),
-        disabled: false,
-      }
-    }
-    if (commentsDisabledIn(sync)) {
-      log('  comments are turned off for this video')
-      return { count: '', comments: [], token: null, createParams: null, disabled: true }
-    }
-  } else {
-    log('  ytInitialData NOT found in scripts')
-  }
-  const token = sync ? findCommentsContinuation(sync) : null
-  log(`  comments continuation token: ${token ? 'yes' : 'no'}`)
-  if (token) {
-    const data = await callInnerTube('next', { continuation: token })
-    if (data) {
-      const r = extractCommentsFromObject(data)
-      log(`  comments continuation API: count='${r.count}' comments=${r.comments.length}`)
-      if (!findCreateCommentParams(data)) logCommentBoxState(data)
-      if (r.comments.length || r.count) {
-        return {
-          ...r,
-          token: findNextCommentsToken(data),
-          createParams: findCreateCommentParams(data),
-          disabled: false,
-        }
-      }
-      if (commentsDisabledIn(data)) {
-        return { count: '', comments: [], token: null, createParams: null, disabled: true }
-      }
-      logCommentStructure(data)
-    } else {
-      log('  comments continuation API: no response')
-    }
-  }
-  const videoId = new URLSearchParams(location.search).get('v') ?? ''
-  if (videoId) {
-    const data = await callInnerTube('next', { videoId })
-    if (data) {
-      const r = extractCommentsFromObject(data)
-      log(`  next API: count='${r.count}' comments=${r.comments.length}`)
-      if (r.comments.length || r.count) {
-        return {
-          ...r,
-          token: findNextCommentsToken(data),
-          createParams: findCreateCommentParams(data),
-          disabled: false,
-        }
-      }
-      if (commentsDisabledIn(data)) {
-        return { count: '', comments: [], token: null, createParams: null, disabled: true }
-      }
-    } else {
-      log('  next API: no response')
-    }
-  }
-  return { count: '', comments: [], token: null, createParams: null, disabled: false }
+  const page = extractFromScripts('ytInitialData')
+  if (commentsDisabledIn(page)) return { ...NO_COMMENTS, disabled: true }
+  const token = findCommentsContinuation(page)
+  return token ? fetchMoreComments(token) : NO_COMMENTS
 }
 
-export async function fetchMoreComments(
-  token: string
-): Promise<CommentsPageResult> {
+export async function fetchMoreComments(token: string): Promise<CommentsPageResult> {
   const data = await callInnerTube('next', { continuation: token })
-  if (!data) return { count: '', comments: [], token: null, createParams: null, disabled: false }
+  if (!data) return NO_COMMENTS
   const r = extractCommentsFromObject(data)
   return {
-    count: r.count,
-    comments: r.comments,
+    ...r,
     token: findNextCommentsToken(data),
     createParams: findCreateCommentParams(data),
-    disabled: false,
+    disabled: !r.comments.length && !r.count && commentsDisabledIn(data),
   }
 }
 
@@ -2282,18 +1409,6 @@ export async function postCommentReplyAPI(
   return true
 }
 
-export interface RepliesResult {
-  comments: CommentItem[]
-  nextToken: string | null
-}
-
-export async function fetchCommentReplies(token: string): Promise<RepliesResult> {
-  const data = await callInnerTube('next', { continuation: token })
-  if (!data) return { comments: [], nextToken: null }
-  const { comments } = extractCommentsFromObject(data)
-  return { comments, nextToken: findNextCommentsToken(data) }
-}
-
 export interface CommentActionResult {
   ok: boolean
   liked: boolean | null
@@ -2310,35 +1425,10 @@ export async function performCommentAction(
   }
   let liked: boolean | null = null
   if (stateKey) {
-    const mutations = findAllMutations(data)
-    const stateEntities = buildPayloadMap(mutations, 'engagementToolbarStateEntityPayload')
-    const state = stateEntities.get(stateKey)
+    const state = payloadsIn(data, 'engagementToolbarStateEntityPayload').get(stateKey)
     if (typeof state?.likeState === 'string') liked = state.likeState === 'TOOLBAR_LIKE_STATE_LIKED'
   }
   return { ok: true, liked }
-}
-
-export async function fetchCreateParams(): Promise<string | null> {
-  const sync = extractFromScripts('ytInitialData')
-  const token = sync ? findCommentsContinuation(sync) : null
-  if (token) {
-    const data = await callInnerTube('next', { continuation: token })
-    if (data) {
-      const params = findCreateCommentParams(data)
-      if (params) return params
-      logCommentBoxState(data)
-    }
-  }
-  const videoId = new URLSearchParams(location.search).get('v') ?? ''
-  if (videoId) {
-    const data = await callInnerTube('next', { videoId })
-    if (data) {
-      const params = findCreateCommentParams(data)
-      if (params) return params
-      logCommentBoxState(data)
-    }
-  }
-  return null
 }
 
 // Handle URLs (/@name, /c/x, /user/x) carry no UC id in the path, but the page they
@@ -2360,7 +1450,7 @@ export function extractPageChannelId(): string | null {
 export function extractLikeStatus(): 'LIKE' | 'DISLIKE' | 'INDIFFERENT' | null {
   const data = extractFromScripts('ytInitialData')
   if (!data) return null
-  const status = findByKeyDeep(data, 'likeStatusEntity', 20)?.likeStatus
+  const status = findIn(data, (o) => o.likeStatusEntity)?.likeStatus
   return status === 'LIKE' || status === 'DISLIKE' || status === 'INDIFFERENT' ? status : null
 }
 

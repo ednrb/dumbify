@@ -1,6 +1,5 @@
-import type { NavigationState } from '../types'
-import type { Feature } from '../core/FeatureManager'
-import { content, renderNotFound, makeClickable, currentSettings, onAppearance } from '../core/UIEngine'
+import type { Feature, NavigationState, Video } from '../types'
+import { content, renderNotFound, currentSettings, onAppearance } from '../core/UIEngine'
 
 import {
   extractPageError,
@@ -10,22 +9,18 @@ import {
   parseCountText,
   postCommentAPI,
   postCommentReplyAPI,
-  fetchCreateParams,
-  fetchCommentReplies,
   performCommentAction,
   extractLikeStatus,
   localComment,
   fetchPlaylistPage,
-  fetchContinuation,
+  fetchBrowseContinuation,
   fetchSavePlaylists,
   setVideoInPlaylist,
   createPlaylistWithVideo,
-  DEBUG,
   type CommentItem,
   type SavePlaylist,
 } from '../core/DataExtractor'
-import type { Video } from '../types'
-import { navigateTo, linkTo } from '../core/PageManager'
+import { linkTo } from '../core/PageManager'
 import { h, avatar } from '../ui/dom'
 import { UI_LOCALE } from '../ui/routes'
 import { icon } from '../ui/icons'
@@ -44,18 +39,15 @@ let movedPlayer: HTMLElement | null = null
 let originalParent: HTMLElement | null = null
 let originalSibling: Node | null = null
 let playerWatcher: MutationObserver | null = null
-let playerTimeout: number | null = null
-let onFullscreenChange: (() => void) | null = null
-let onFullscreenClick: ((e: Event) => void) | null = null
-let onFullscreenKey: ((e: KeyboardEvent) => void) | null = null
-let aspectBound = false
-let aspectTimer: number | null = null
-let boundVideo: HTMLVideoElement | null = null
+let playerTimeout: number | undefined
+// Ends every listener that belongs to the moved player.
+let playerListeners: AbortController | null = null
 let likeObserver: MutationObserver | null = null
 // What the DOM last reported, so the observer can tell a real toggle from the unreliable
 // value YouTube renders initially.
 let likeDomBaseline: boolean | null = null
 let likeWaitObserver: MutationObserver | null = null
+let likeClickWait: MutationObserver | null = null
 let commentsWaitObserver: MutationObserver | null = null
 let commentsOpen = false
 let commentsSection: HTMLElement | null = null
@@ -81,9 +73,6 @@ let playlistVideos: Video[] = []
 let playlistTitle = ''
 let playlistToken: string | null = null
 let playlistCurrentId: string | null = null
-let playlistLoadObserver: MutationObserver | null = null
-let playlistUrlPoll: number | null = null
-let playlistLastVideoId: string | null = null
 
 // Waits for a native YouTube element to appear, then hands off. Bounded on purpose:
 // an element that never shows up (signed out, comments disabled, markup changed)
@@ -117,8 +106,7 @@ async function refreshCommentsFromData() {
   const list = commentsSection?.querySelector<HTMLElement>('.df-comment-list')
   if (!list) return
   if (dataComments.length > 0) {
-    renderComments(list, dataComments)
-    renderMoreButton(list)
+    rerenderCommentList()
     return
   }
   if (dataRefreshAttempted || dataRefreshPending) return
@@ -135,8 +123,7 @@ async function refreshCommentsFromData() {
   if (comments.length > 0) {
     dataComments = comments
     moreToken = token
-    renderComments(list, dataComments)
-    renderMoreButton(list)
+    rerenderCommentList()
   }
   if (params) createParams = params
   if (count) {
@@ -220,31 +207,14 @@ function syncPlayerAspect() {
   el.style.height = `${Math.round(width * ratio)}px`
 }
 
-function bindAspectSync() {
-  if (!movedPlayer || aspectBound) return
-  const video = movedPlayer.querySelector('video')
+function bindAspectSync(signal: AbortSignal) {
+  const video = movedPlayer?.querySelector('video')
   if (!video) return
-  aspectBound = true
-  boundVideo = video
-  video.addEventListener('resize', syncPlayerAspect)
-  video.addEventListener('loadedmetadata', syncPlayerAspect)
-  window.addEventListener('resize', syncPlayerAspect)
-  syncPlayerAspect()
-  aspectTimer = window.setInterval(syncPlayerAspect, 1000)
-}
-
-function unbindAspectSync() {
-  if (boundVideo) {
-    boundVideo.removeEventListener('resize', syncPlayerAspect)
-    boundVideo.removeEventListener('loadedmetadata', syncPlayerAspect)
-    boundVideo = null
-  }
-  window.removeEventListener('resize', syncPlayerAspect)
-  if (aspectTimer !== null) {
-    window.clearInterval(aspectTimer)
-    aspectTimer = null
-  }
-  aspectBound = false
+  video.addEventListener('resize', syncPlayerAspect, { signal })
+  video.addEventListener('loadedmetadata', syncPlayerAspect, { signal })
+  const ro = new ResizeObserver(syncPlayerAspect)
+  ro.observe(playerContainer()!)
+  signal.addEventListener('abort', () => ro.disconnect())
 }
 
 const LIKE_SELECTORS = [
@@ -322,7 +292,6 @@ function clickLikeTarget(btn: HTMLButtonElement, target: HTMLElement) {
   likeDomBaseline = !wasLiked
   setLikeUi(btn, !wasLiked)
   target.click()
-  if (DEBUG) console.log('[Dumbify] clicked like target:', target)
   window.setTimeout(() => syncLikeState(btn), 600)
 }
 
@@ -333,16 +302,8 @@ function clickNativeLike(btn: HTMLButtonElement) {
     return
   }
   console.warn('[Dumbify] native like button not found')
-  let tries = 0
-  const poll = window.setInterval(() => {
-    const t = nativeLikeEl()
-    if (t) {
-      window.clearInterval(poll)
-      clickLikeTarget(btn, t)
-    } else if (++tries >= 4) {
-      window.clearInterval(poll)
-    }
-  }, 500)
+  likeClickWait?.disconnect()
+  likeClickWait = waitForNative(() => !!nativeLikeEl(), () => clickLikeTarget(btn, nativeLikeEl()!), 2000)
 }
 
 // Saving goes straight through InnerTube (playlist/get_add_to_playlist +
@@ -408,56 +369,21 @@ function renderCreateFooter(
   btn: HTMLButtonElement,
   all: SavePlaylist[]
 ): HTMLElement {
-  const footer = document.createElement('div')
-  footer.className = 'df-save-create'
-
   const open = h('button', { class: 'df-save-row df-save-create-open', type: 'button' }, icon('plus'), 'New playlist')
-  footer.appendChild(open)
+  const footer = h('div', { class: 'df-save-create' }, open)
 
   open.onclick = () => {
-    footer.replaceChildren()
-
-    const form = document.createElement('form')
-    form.className = 'df-save-create-form'
-
-    const name = document.createElement('input')
-    name.className = 'df-save-create-name'
-    name.setAttribute('aria-label', 'Playlist name')
-    name.type = 'text'
-    name.placeholder = 'Playlist name'
-    name.maxLength = 150
-    form.appendChild(name)
-
-    const privacy = document.createElement('select')
-    privacy.className = 'df-select df-save-create-privacy'
-    privacy.setAttribute('aria-label', 'Visibility')
-    for (const [value, label] of [['PRIVATE', 'Private'], ['UNLISTED', 'Unlisted'], ['PUBLIC', 'Public']]) {
-      const opt = document.createElement('option')
-      opt.value = value
-      opt.textContent = label
-      privacy.appendChild(opt)
-    }
-    form.appendChild(privacy)
-
-    const row = document.createElement('div')
-    row.className = 'df-save-create-actions'
-    const create = document.createElement('button')
-    create.className = 'df-btn df-btn-primary df-save-create-submit'
-    create.type = 'submit'
-    create.textContent = 'Create'
-    create.disabled = true
-    const cancel = document.createElement('button')
-    cancel.className = 'df-btn df-save-create-cancel'
-    cancel.type = 'button'
-    cancel.textContent = 'Cancel'
-    row.append(create, cancel)
-    form.appendChild(row)
-
-    const error = document.createElement('p')
-    error.className = 'df-save-create-error'
-    form.appendChild(error)
-
-    footer.appendChild(form)
+    const name = h('input', { class: 'df-save-create-name', type: 'text', placeholder: 'Playlist name', 'aria-label': 'Playlist name', maxlength: '150' })
+    const privacy = h('select', { class: 'df-select df-save-create-privacy', 'aria-label': 'Visibility' },
+      h('option', { value: 'PRIVATE', text: 'Private' }),
+      h('option', { value: 'UNLISTED', text: 'Unlisted' }),
+      h('option', { value: 'PUBLIC', text: 'Public' }),
+    )
+    const create = h('button', { class: 'df-btn df-btn-primary df-save-create-submit', type: 'submit', disabled: true, text: 'Create' })
+    const cancel = h('button', { class: 'df-btn df-save-create-cancel', type: 'button', text: 'Cancel' })
+    const error = h('p', { class: 'df-save-create-error' })
+    const form = h('form', { class: 'df-save-create-form' }, name, privacy, h('div', { class: 'df-save-create-actions' }, create, cancel), error)
+    footer.replaceChildren(form)
     name.focus()
 
     name.oninput = () => {
@@ -504,16 +430,9 @@ function toggleSavePicker(btn: HTMLButtonElement, videoId: string) {
     return
   }
 
-  const panel = document.createElement('div')
-  panel.className = 'df-save-picker'
+  const status = h('p', { class: 'df-save-picker-status', text: 'Loading your playlists…' })
+  const panel = h('div', { class: 'df-save-picker', role: 'dialog', 'aria-label': 'Save to playlist' }, status)
   savePicker = panel
-
-  panel.setAttribute('role', 'dialog')
-  panel.setAttribute('aria-label', 'Save to playlist')
-  const status = document.createElement('p')
-  status.className = 'df-save-picker-status'
-  status.textContent = 'Loading your playlists…'
-  panel.appendChild(status)
   btn.parentElement!.appendChild(panel)
 
   const onDocClick = (e: MouseEvent) => {
@@ -547,8 +466,8 @@ function toggleSavePicker(btn: HTMLButtonElement, videoId: string) {
   })
 }
 
-let moveCheck: number | null = null
-let moveSafety: number | null = null
+let moveCheck: number | undefined
+let moveSafety: number | undefined
 
 function playerReady(el: HTMLElement): boolean {
   const video = el.querySelector('video')
@@ -559,19 +478,7 @@ function checkPlaybackHealth() {
   window.setTimeout(() => {
     const video = movedPlayer?.querySelector('video')
     if (!video || !movedPlayer) return
-    // currentSrc is a signed googlevideo URL - only logged behind the debug flag.
-    if (DEBUG) {
-      console.log(
-        '[Dumbify] video state:',
-        JSON.stringify({
-          src: video.currentSrc?.slice(0, 100),
-          readyState: video.readyState,
-          error: video.error ? `${video.error.code}: ${video.error.message}` : null,
-        })
-      )
-    }
     if (video.readyState === 0 && video.currentSrc && !video.error) {
-      if (DEBUG) console.log('[Dumbify] nudging video.load()')
       video.load()
     }
   }, 4000)
@@ -579,8 +486,8 @@ function checkPlaybackHealth() {
 
 // YouTube's own fullscreen takes the whole document, which here is the reading view. Every
 // way into it is answered with the player instead.
-function bindFullscreen() {
-  onFullscreenChange = () => {
+function bindFullscreen(signal: AbortSignal) {
+  const onChange = () => {
     const container = playerContainer()
     if (container) container.classList.toggle('ytp-fullscreen', !!document.fullscreenElement)
     if (!document.fullscreenElement) {
@@ -590,7 +497,7 @@ function bindFullscreen() {
       })
     }
   }
-  onFullscreenClick = (e) => {
+  const onClick = (e: Event) => {
     const target = e.target as HTMLElement | null
     const hit = e.type === 'dblclick'
       ? movedPlayer?.contains(target) && !target?.closest('.ytp-chrome-bottom, .ytp-popup')
@@ -600,7 +507,7 @@ function bindFullscreen() {
     e.stopImmediatePropagation()
     toggleFullscreen()
   }
-  onFullscreenKey = (e) => {
+  const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'f' && e.key !== 'F') return
     if (e.metaKey || e.ctrlKey || e.altKey) return
     if (isTypingTarget(e.target)) return
@@ -608,29 +515,32 @@ function bindFullscreen() {
     e.stopImmediatePropagation()
     toggleFullscreen()
   }
-  document.addEventListener('fullscreenchange', onFullscreenChange)
-  document.addEventListener('click', onFullscreenClick, true)
-  document.addEventListener('dblclick', onFullscreenClick, true)
-  document.addEventListener('keydown', onFullscreenKey, true)
+  document.addEventListener('fullscreenchange', onChange, { signal })
+  document.addEventListener('click', onClick, { capture: true, signal })
+  document.addEventListener('dblclick', onClick, { capture: true, signal })
+  document.addEventListener('keydown', onKey, { capture: true, signal })
+}
+
+function stopWaitingForPlayer() {
+  playerWatcher?.disconnect()
+  playerWatcher = null
+  window.clearTimeout(playerTimeout)
+  window.clearInterval(moveCheck)
+  window.clearTimeout(moveSafety)
+  moveCheck = undefined
 }
 
 function movePlayerNow(target: HTMLElement, el: HTMLElement) {
-  if (movedPlayer) return
-  if (DEBUG) console.log('[Dumbify] player found:', el.tagName, el.id || el.className)
+  stopWaitingForPlayer()
   originalParent = el.parentElement
   originalSibling = el.nextSibling
   el.classList.add('df-native-player')
   target.appendChild(el)
   movedPlayer = el
-  playerWatcher?.disconnect()
-  playerWatcher = null
-  if (playerTimeout !== null) {
-    window.clearTimeout(playerTimeout)
-    playerTimeout = null
-  }
   fitPlayer()
-  bindAspectSync()
-  bindFullscreen()
+  playerListeners = new AbortController()
+  bindAspectSync(playerListeners.signal)
+  bindFullscreen(playerListeners.signal)
   checkPlaybackHealth()
 }
 
@@ -638,114 +548,50 @@ function movePlayerInto(target: HTMLElement) {
   if (movedPlayer) {
     if (movedPlayer.parentElement !== target) target.appendChild(movedPlayer)
     fitPlayer()
-    bindAspectSync()
     return
   }
   const el = findPlayer()
   if (!el) return
   if (playerReady(el)) {
-    if (moveCheck !== null) {
-      window.clearInterval(moveCheck)
-      moveCheck = null
-    }
-    if (moveSafety !== null) {
-      window.clearTimeout(moveSafety)
-      moveSafety = null
-    }
     movePlayerNow(target, el)
     return
   }
-  if (moveCheck !== null) return
-  const interval = window.setInterval(() => {
+  if (moveCheck !== undefined) return
+  moveCheck = window.setInterval(() => {
     const el2 = findPlayer()
-    if (el2 && playerReady(el2)) {
-      window.clearInterval(interval)
-      moveCheck = null
-      if (moveSafety !== null) {
-        window.clearTimeout(moveSafety)
-        moveSafety = null
-      }
-      movePlayerNow(target, el2)
-    }
+    if (el2 && playerReady(el2)) movePlayerNow(target, el2)
   }, 250)
-  moveCheck = interval
   moveSafety = window.setTimeout(() => {
-    if (moveCheck !== null) {
-      window.clearInterval(moveCheck)
-      moveCheck = null
-    }
+    window.clearInterval(moveCheck)
+    moveCheck = undefined
     const el2 = findPlayer()
-    if (el2 && !movedPlayer) movePlayerNow(target, el2)
+    if (el2) movePlayerNow(target, el2)
   }, 3000)
 }
 
 function restorePlayer() {
-  playerWatcher?.disconnect()
-  playerWatcher = null
-  if (playerTimeout !== null) {
-    window.clearTimeout(playerTimeout)
-    playerTimeout = null
-  }
-  if (moveCheck !== null) {
-    window.clearInterval(moveCheck)
-    moveCheck = null
-  }
-  if (moveSafety !== null) {
-    window.clearTimeout(moveSafety)
-    moveSafety = null
-  }
+  stopWaitingForPlayer()
   likeObserver?.disconnect()
   likeObserver = null
   likeWaitObserver?.disconnect()
   likeWaitObserver = null
+  likeClickWait?.disconnect()
   likeDomBaseline = null
-  unbindAspectSync()
-  if (onFullscreenChange) {
-    document.removeEventListener('fullscreenchange', onFullscreenChange)
-    onFullscreenChange = null
-  }
-  if (onFullscreenClick) {
-    document.removeEventListener('click', onFullscreenClick, true)
-    document.removeEventListener('dblclick', onFullscreenClick, true)
-    onFullscreenClick = null
-  }
-  if (onFullscreenKey) {
-    document.removeEventListener('keydown', onFullscreenKey, true)
-    onFullscreenKey = null
-  }
+  playerListeners?.abort()
+  playerListeners = null
   if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {})
   }
   if (movedPlayer && originalParent) {
     const video = movedPlayer.querySelector('video')
     if (video) video.pause()
-    originalParent.insertBefore(movedPlayer, originalSibling ?? null)
+    originalParent.insertBefore(movedPlayer, originalSibling)
     movedPlayer.classList.remove('df-native-player')
     fitPlayer()
   }
   movedPlayer = null
   originalParent = null
   originalSibling = null
-}
-
-function topLevelButtonsJson(): string {
-  const tlb = document.querySelector('#top-level-buttons-computed')
-  if (!tlb) return 'NO #top-level-buttons-computed'
-  return JSON.stringify(
-    [...tlb.querySelectorAll('button')].map((b) => ({
-      aria: b.getAttribute('aria-label'),
-      title: b.getAttribute('title'),
-      pressed: b.getAttribute('aria-pressed'),
-      text: b.textContent?.trim().slice(0, 40),
-    }))
-  )
-}
-
-function logLikeDiagnostics() {
-  for (const sel of LIKE_SELECTORS) {
-    if (document.querySelector(sel)) console.log('[Dumbify] like selector ok:', sel)
-  }
-  console.log('[Dumbify] top-level buttons:', topLevelButtonsJson())
 }
 
 function extractComments(): CommentItem[] {
@@ -762,7 +608,6 @@ function extractComments(): CommentItem[] {
       author: t.querySelector('#author-text')?.textContent?.trim() ?? 'Unknown',
       time: t.querySelector('#published-time-text')?.textContent?.trim() ?? '',
       text,
-      likes: likeVal,
       likesLiked: likeVal,
       likesNotliked: likeVal,
       commentId: null,
@@ -789,7 +634,7 @@ function extractComments(): CommentItem[] {
 async function postCommentViaApi(comment: string): Promise<'ok' | 'signin' | 'failed'> {
   let params = createParams
   if (!params) {
-    params = await fetchCreateParams()
+    params = (await extractCommentsFromPage()).createParams
     if (params) createParams = params
   }
   if (!params) {
@@ -797,8 +642,8 @@ async function postCommentViaApi(comment: string): Promise<'ok' | 'signin' | 'fa
     return 'signin'
   }
   let ok = await postCommentAPI(comment, params)
-  if (!ok && createParams) {
-    const fresh = await fetchCreateParams()
+  if (!ok) {
+    const fresh = (await extractCommentsFromPage()).createParams
     if (fresh && fresh !== createParams) {
       createParams = fresh
       ok = await postCommentAPI(comment, fresh)
@@ -811,11 +656,7 @@ async function postCommentViaApi(comment: string): Promise<'ok' | 'signin' | 'fa
     // abbreviated stays as it is until the next real count arrives.
     if (/^\d+$/.test(dataCommentCount)) dataCommentCount = String(Number(dataCommentCount) + 1)
     updateCommentsToggle()
-    const list = commentsSection?.querySelector<HTMLElement>('.df-comment-list')
-    if (list && commentsSection?.isConnected) {
-      renderComments(list, dataComments)
-      renderMoreButton(list)
-    }
+    rerenderCommentList()
   } else {
     console.warn('[Dumbify] comment post failed (not signed in?)')
   }
@@ -838,7 +679,9 @@ function showCommentNotice(anchor: HTMLElement, message: string) {
 
 function rerenderCommentList() {
   const list = commentsSection?.querySelector<HTMLElement>('.df-comment-list')
-  if (list && commentsSection?.isConnected) renderComments(list, dataComments)
+  if (!list || !commentsSection?.isConnected) return
+  renderComments(list, dataComments)
+  renderMoreButton(list)
 }
 
 async function handleCommentLike(c: CommentItem, btn: HTMLButtonElement) {
@@ -866,12 +709,10 @@ async function handleCommentLike(c: CommentItem, btn: HTMLButtonElement) {
 
 // Grows with its text rather than scrolling inside a one-line box.
 function autoGrow(input: HTMLTextAreaElement) {
-  const grow = () => {
+  input.addEventListener('input', () => {
     input.style.height = 'auto'
     input.style.height = `${Math.min(input.scrollHeight, 220)}px`
-  }
-  input.addEventListener('input', grow)
-  return grow
+  })
 }
 
 function toggleReplyBox(c: CommentItem, host: HTMLElement) {
@@ -918,7 +759,7 @@ async function addLocalReply(parent: CommentItem, text: string) {
   let existing = commentReplies.get(parent.commentId)
   if (!existing) {
     if (parent.repliesToken) {
-      const { comments, nextToken } = await fetchCommentReplies(parent.repliesToken)
+      const { comments, token: nextToken } = await fetchMoreComments(parent.repliesToken)
       existing = comments
       commentRepliesNextToken.set(parent.commentId, nextToken)
     } else {
@@ -941,7 +782,7 @@ async function toggleReplies(c: CommentItem) {
   expandedReplies.add(c.commentId)
   if (!commentReplies.has(c.commentId) && c.repliesToken) {
     rerenderCommentList()
-    const { comments, nextToken } = await fetchCommentReplies(c.repliesToken)
+    const { comments, token: nextToken } = await fetchMoreComments(c.repliesToken)
     commentReplies.set(c.commentId, comments)
     commentRepliesNextToken.set(c.commentId, nextToken)
   }
@@ -963,7 +804,7 @@ function renderRepliesInto(container: HTMLElement, c: CommentItem) {
     more.onclick = async () => {
       if (more.disabled || !c.commentId) return
       more.disabled = true
-      const { comments, nextToken: next } = await fetchCommentReplies(nextToken)
+      const { comments, token: next } = await fetchMoreComments(nextToken)
       commentReplies.set(c.commentId, [...(commentReplies.get(c.commentId) ?? []), ...comments])
       commentRepliesNextToken.set(c.commentId, next)
       renderRepliesInto(container, c)
@@ -1011,13 +852,6 @@ function renderComments(list: HTMLElement, source: CommentItem[] | null = null) 
   const comments = source ?? extractComments()
   list.replaceChildren()
   if (comments.length === 0) {
-    if (DEBUG) {
-      const threads = document.querySelectorAll('ytd-comment-thread-renderer').length
-      const withText = [...document.querySelectorAll('ytd-comment-thread-renderer')].filter(
-        (t) => t.querySelector('#content-text')?.textContent?.trim()
-      ).length
-      console.log('[Dumbify] no comments rendered; threads:', threads, 'with text:', withText)
-    }
     // A video with comments turned off and one nobody has commented on both render
     // zero comments; only the off case has YouTube's own message element (or the
     // extractor's flag) to tell them apart.
@@ -1034,8 +868,7 @@ function renderComments(list: HTMLElement, source: CommentItem[] | null = null) 
 
 function buildCommentsSection(): HTMLElement {
   const input = h('textarea', { class: 'df-comment-input', rows: '1', placeholder: 'Add a comment…', 'aria-label': 'Add a comment' })
-  const grow = autoGrow(input)
-  grow()
+  autoGrow(input)
 
   const postBtn = h('button', { class: 'df-btn df-btn-primary df-comment-submit', type: 'button', text: 'Post' })
   postBtn.onclick = async () => {
@@ -1075,11 +908,8 @@ function toggleComments() {
   if (commentsOpen) {
     if (!commentsSection) {
       commentsSection = buildCommentsSection()
-      ;(watchSide ?? content!).appendChild(commentsSection)
-      const inp = commentsSection.querySelector<HTMLTextAreaElement>('.df-comment-input')
-      if (inp) inp.dispatchEvent(new Event('input'))
+      watchSide!.appendChild(commentsSection)
       if (!sideBySide()) commentsSection.scrollIntoView({ block: 'start', behavior: 'smooth' })
-      window.dispatchEvent(new Event('scroll'))
       refreshCommentsFromData()
     }
   } else if (commentsSection) {
@@ -1168,30 +998,20 @@ function resetPlaylist() {
   playlistTitle = ''
   playlistToken = null
   playlistCurrentId = null
-  playlistLoadObserver?.disconnect()
-  playlistLoadObserver = null
-  if (playlistUrlPoll !== null) {
-    window.clearInterval(playlistUrlPoll)
-    playlistUrlPoll = null
-  }
-  playlistLastVideoId = null
 }
 
 function renderPlaylistItem(video: Video, index: number, current: boolean): HTMLElement {
-  const item = h('div', { class: 'df-playlist-item' + (current ? ' df-playlist-item--current' : '') },
+  const item = h('a', { class: 'df-playlist-item' + (current ? ' df-playlist-item--current' : '') },
     h('span', { class: 'df-playlist-item-num', text: current ? '▶' : String(index + 1) }),
     h('div', { class: 'df-playlist-item-info' },
       h('p', { class: 'df-playlist-item-title', text: video.title || 'Untitled' }),
-      h('p', { class: 'df-playlist-item-channel', text: video.channel || '' }),
+      h('p', { class: 'df-playlist-item-channel', text: video.channel }),
     ),
   )
   if (current) item.setAttribute('aria-current', 'true')
   else {
-    makeClickable(item, () => {
-      const listParam = new URLSearchParams(location.search).get('list')
-      const url = listParam ? `/watch?v=${video.id}&list=${listParam}` : `/watch?v=${video.id}`
-      navigateTo(url)
-    })
+    const listParam = new URLSearchParams(location.search).get('list')
+    linkTo(item, listParam ? `/watch?v=${video.id}&list=${listParam}` : `/watch?v=${video.id}`)
   }
   return item
 }
@@ -1217,7 +1037,7 @@ function renderPlaylistPanel() {
       if (!playlistToken || loadMore.disabled) return
       loadMore.disabled = true
       loadMore.textContent = 'Loading…'
-      const result = await fetchContinuation(playlistToken, 'playlist')
+      const result = await fetchBrowseContinuation(playlistToken)
       if (!result.videos.length) {
         // Nothing more to page through - say so rather than sitting on "Loading…".
         playlistToken = null
@@ -1249,17 +1069,6 @@ async function loadPlaylistSidebar(playlistId: string, currentVideoId: string) {
   renderPlaylistPanel()
 }
 
-function startPlaylistUrlWatch() {
-  if (playlistUrlPoll !== null) return
-  playlistLastVideoId = new URLSearchParams(location.search).get('v')
-  playlistUrlPoll = window.setInterval(() => {
-    const currentVid = new URLSearchParams(location.search).get('v')
-    if (currentVid && currentVid !== playlistLastVideoId) {
-      window.location.reload()
-    }
-  }, 500)
-}
-
 // Split puts the playlist and comments beside the video - only where there is room.
 function sideBySide(): boolean {
   return currentSettings().watchLayout === 'split' && window.matchMedia('(min-width: 1100px)').matches
@@ -1275,8 +1084,11 @@ function formatPublished(published: string): string {
   return d.toLocaleDateString(UI_LOCALE, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
+let builtVideoId: string | null = null
+
 function buildWatchPage(nav: NavigationState) {
-  content!.replaceChildren()
+  builtVideoId = nav.videoId
+  content.replaceChildren()
   resetComments()
   resetPlaylist()
   closeSavePicker()
@@ -1295,7 +1107,7 @@ function buildWatchPage(nav: NavigationState) {
   watchSide = side
   const layout = h('div', { class: 'df-watch-layout' }, mainCol, side)
 
-  const screen = h('div', { class: 'df-player-screen df-player-screen--native' })
+  const screen = h('div', { class: 'df-player-screen' })
   mainCol.appendChild(h('div', { class: 'df-player' }, screen))
 
   movePlayerInto(screen)
@@ -1305,46 +1117,39 @@ function buildWatchPage(nav: NavigationState) {
     playerWatcher = new MutationObserver(() => movePlayerInto(screen))
     playerWatcher.observe(document.documentElement, { childList: true, subtree: true })
     playerTimeout = window.setTimeout(() => {
-      if (playerTimeout !== null) {
-        window.clearTimeout(playerTimeout)
-        playerTimeout = null
-      }
-      playerWatcher?.disconnect()
-      playerWatcher = null
-      if (!movedPlayer) {
-        console.warn('[Dumbify] player not found after 10s; selectors:', PLAYER_SELECTORS.join(', '))
-        screen.appendChild(h('p', { class: 'df-play-label', text: 'This video isn’t available right now.' }))
-      }
+      stopWaitingForPlayer()
+      console.warn('[Dumbify] player not found after 10s; selectors:', PLAYER_SELECTORS.join(', '))
+      screen.appendChild(h('p', { class: 'df-play-label', text: 'This video isn’t available right now.' }))
     }, 10000)
   }
 
-  const data = extractWatchData()
-  setCrumbs(data.video.title || 'Watch')
-  if (data.video.title) document.title = `${data.video.title} · Dumbify`
+  const video = extractWatchData()
+  setCrumbs(video.title || 'Watch')
+  if (video.title) document.title = `${video.title} · Dumbify`
 
-  const title = h('h1', { class: 'df-watch-title', text: data.video.title || 'Untitled' })
-  if (data.video.live) title.appendChild(h('span', { class: 'df-live-badge', text: 'Live' }))
+  const title = h('h1', { class: 'df-watch-title', text: video.title || 'Untitled' })
+  if (video.live) title.appendChild(h('span', { class: 'df-live-badge', text: 'Live' }))
 
   const metaBar = h('div', { class: 'df-watch-meta-bar' })
 
-  if (data.video.channel) {
-    const channelId = data.video.channelId
+  if (video.channel) {
+    const channelId = video.channelId
     // An <a> only when it actually goes somewhere, so Cmd-click opens the channel in a
     // tab; plain text otherwise.
     const channel = channelId
       ? h('a', { class: 'df-watch-channel df-watch-channel--link' })
       : h('span', { class: 'df-watch-channel' })
-    channel.append(avatar(data.video.channel), h('span', { class: 'df-watch-channel-name', text: data.video.channel }))
+    channel.append(avatar(video.channel), h('span', { class: 'df-watch-channel-name', text: video.channel }))
     if (channelId) linkTo(channel as HTMLAnchorElement, `/channel/${channelId}`)
     metaBar.appendChild(channel)
   }
 
   const parts: string[] = []
-  if (data.video.views) {
-    const num = parseInt(data.video.views.replace(/[^0-9]/g, ''), 10)
-    parts.push(isNaN(num) ? data.video.views : `${num.toLocaleString(UI_LOCALE)} views`)
+  if (video.views) {
+    const num = parseInt(video.views.replace(/[^0-9]/g, ''), 10)
+    parts.push(isNaN(num) ? video.views : `${num.toLocaleString(UI_LOCALE)} views`)
   }
-  if (data.video.published) parts.push(formatPublished(data.video.published))
+  if (video.published) parts.push(formatPublished(video.published))
   if (parts.length) metaBar.appendChild(h('span', { class: 'df-watch-meta-item', text: parts.join(' · ') }))
 
   const actions = h('div', { class: 'df-watch-actions' })
@@ -1356,7 +1161,7 @@ function buildWatchPage(nav: NavigationState) {
   watchLikeState(likeBtn)
 
   const saveBtn = h('button', { class: 'df-btn df-watch-action', type: 'button', 'aria-haspopup': 'dialog' }, icon('bookmark'), 'Save')
-  saveBtn.onclick = () => toggleSavePicker(saveBtn, data.video.id)
+  saveBtn.onclick = () => toggleSavePicker(saveBtn, video.id)
   actions.appendChild(saveBtn)
 
   const commentsBtn = h('button', { class: 'df-btn df-watch-action df-comments-btn', type: 'button', 'aria-expanded': 'false' })
@@ -1367,7 +1172,7 @@ function buildWatchPage(nav: NavigationState) {
 
   metaBar.appendChild(actions)
 
-  const descriptionText = (data.video.description ?? '').trim()
+  const descriptionText = (video.description ?? '').trim()
   const firstLine = descriptionText.split('\n').find((l) => l.trim()) ?? ''
   const description = h('details', { class: 'df-watch-description' },
     h('summary', null, icon('chevron'), 'Description',
@@ -1382,11 +1187,10 @@ function buildWatchPage(nav: NavigationState) {
     playlistPanel = panel
     side.appendChild(panel)
     renderPlaylistPanel()
-    loadPlaylistSidebar(nav.playlistId!, data.video.id)
-    startPlaylistUrlWatch()
+    loadPlaylistSidebar(nav.playlistId!, video.id)
   }
 
-  content!.appendChild(layout)
+  content.appendChild(layout)
 
   // The page is built before the settings have been read, so the "open automatically"
   // choices wait for them rather than reading the defaults. Split fills its column when
@@ -1412,19 +1216,17 @@ function buildWatchPage(nav: NavigationState) {
     offAppearance()
     wide.removeEventListener('change', onWide)
   }
-
-  if (DEBUG) logLikeDiagnostics()
 }
 
 export const watchPageFeature: Feature = {
-  id: 'watch-page',
-
   mount(nav: NavigationState) {
     buildWatchPage(nav)
   },
 
+  // YouTube moved to another video by itself. The page's scripts still describe the first
+  // one, so only a load can show the new one.
   update(nav: NavigationState) {
-    buildWatchPage(nav)
+    if (nav.videoId !== builtVideoId) location.reload()
   },
 
   unmount() {
@@ -1435,6 +1237,6 @@ export const watchPageFeature: Feature = {
     closeSavePicker()
     restorePlayer()
     watchSide = null
-    content!.replaceChildren()
+    content.replaceChildren()
   },
 }

@@ -19,7 +19,6 @@ body {
   padding: 0 24px;
   border-bottom: 1px solid var(--df-border);
   background: color-mix(in srgb, var(--df-bg) 86%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.3);
   backdrop-filter: blur(16px) saturate(1.3);
 }
 
@@ -161,7 +160,6 @@ body {
   padding: 12px 14px;
   border-radius: var(--df-radius-lg);
   background: var(--df-accent-soft);
-  color: var(--df-text);
 }
 
 .off-banner .df-icon {
@@ -223,8 +221,7 @@ body {
   text-transform: uppercase;
 }
 
-.group-title + .row,
-.group-title + .row-stacked {
+.group-title + .row {
   padding-top: 8px;
 }
 
@@ -286,7 +283,6 @@ body {
   border-radius: 7px;
   background: transparent;
   color: var(--df-text-2);
-  font: inherit;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -298,7 +294,6 @@ body {
 }
 
 .preview-toggle:focus-visible {
-  outline: 2px solid var(--df-focus);
   outline-offset: 1px;
 }
 
@@ -370,7 +365,6 @@ body {
 /* ---- Typography ---- */
 
 .font-featured {
-  display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
 }
@@ -380,7 +374,6 @@ body {
   place-items: center;
   aspect-ratio: 16 / 9;
   background: var(--df-surface);
-  color: var(--df-text);
   font-size: 34px;
   line-height: 1;
 }
@@ -415,7 +408,6 @@ body {
 .font-option-name {
   font-size: 17px;
   line-height: 1.3;
-  color: var(--df-text);
 }
 
 .font-option-note {
@@ -447,7 +439,6 @@ body {
 }
 
 .contrast-warning .df-icon {
-  flex: none;
   width: 14px;
   height: 14px;
 }
@@ -480,16 +471,12 @@ body {
   padding: 0;
   border: 0;
   background: none;
-  color: inherit;
-  font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .look-art {
   position: relative;
-  display: block;
-  width: 100%;
   aspect-ratio: 16 / 10;
   overflow: hidden;
   border-radius: 10px;
@@ -544,7 +531,6 @@ body {
   padding: 8% 10%;
   border-radius: 6px;
   background: var(--t-panel);
-  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
 
@@ -569,7 +555,6 @@ body {
 }
 
 .look-art .lk-line {
-  display: block;
   height: 4px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--t-text) 22%, transparent);
@@ -661,7 +646,7 @@ body {
 }
 
 .layout-art {
-  display: flex !important;
+  display: flex;
   flex-direction: column;
   gap: 5px;
   padding: 12px;
@@ -670,7 +655,6 @@ body {
 
 .layout-art i,
 .layout-art b {
-  display: block;
   border-radius: 2px;
 }
 
@@ -687,9 +671,8 @@ body {
 }
 
 .la-cards {
-  display: grid !important;
+  display: grid;
   grid-template-columns: 1fr 1fr 1fr;
-  gap: 5px;
 }
 
 .la-cards i {
@@ -700,7 +683,7 @@ body {
 }
 
 .la-table {
-  gap: 7px !important;
+  gap: 7px;
 }
 
 .la-table i {
@@ -719,7 +702,7 @@ body {
 }
 
 .watch-art {
-  display: grid !important;
+  display: grid;
   gap: 5px;
   padding: 10px;
   background: var(--df-surface);
@@ -746,16 +729,14 @@ body {
 }
 
 .wa-classic {
-  grid-template-columns: 1fr;
   grid-template-rows: 1fr 5px 5px;
-  padding-left: 22px !important;
-  padding-right: 22px !important;
+  padding-left: 22px;
+  padding-right: 22px;
 }
 
 .wa-theater {
-  grid-template-columns: 1fr;
   grid-template-rows: 1fr 5px 5px;
-  padding: 6px 6px 10px !important;
+  padding: 6px 6px 10px;
 }
 
 .wa-split {
@@ -772,8 +753,6 @@ body {
 
 .wall-stage {
   position: relative;
-  display: block;
-  width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: var(--df-radius-lg);
@@ -841,7 +820,6 @@ video.wall-media {
   color: #fff;
   font-size: 11.5px;
   font-weight: 500;
-  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 
@@ -881,9 +859,7 @@ video.wall-media {
 
 .wall-busy {
   background: color-mix(in srgb, var(--df-bg) 70%, transparent);
-  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  color: var(--df-text);
   font-weight: 500;
 }
 
@@ -928,7 +904,6 @@ body.is-dragging .wall-drop {
   padding: 10px 12px;
   border-radius: var(--df-radius);
   background: color-mix(in srgb, var(--df-live) 12%, transparent);
-  color: var(--df-text);
   font-size: 13px;
 }
 
@@ -969,17 +944,12 @@ body.is-dragging .wall-drop {
 }
 
 .preset-grid {
-  display: grid;
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   gap: 12px 10px;
 }
 
-.preset-art {
-  display: block;
-}
-
 .preset-none {
-  display: grid !important;
+  display: grid;
   place-items: center;
   background: repeating-linear-gradient(135deg, transparent 0 8px, var(--df-hover) 8px 16px), var(--df-surface);
   color: var(--df-text-3);
@@ -1029,7 +999,7 @@ body.is-dragging .wall-drop {
 }
 
 .upload-art {
-  display: grid !important;
+  display: grid;
   place-items: center;
   background: var(--df-surface) center / cover no-repeat;
   color: var(--df-text-3);
@@ -1078,11 +1048,6 @@ body.is-dragging .wall-drop {
   background: #c9303a;
 }
 
-.tile-delete:focus-visible {
-  outline: 2px solid var(--df-focus);
-  outline-offset: 2px;
-}
-
 /* Touch screens have no hover to reveal it. */
 @media (hover: none) {
   .tile-delete {
@@ -1112,7 +1077,6 @@ kbd {
   border-bottom-width: 2px;
   border-radius: 5px;
   background: var(--df-surface);
-  color: var(--df-text);
   font: 500 12px var(--df-font-ui);
 }
 
@@ -1149,7 +1113,6 @@ dialog.confirm {
 
 dialog.confirm::backdrop {
   background: rgba(10, 10, 10, 0.4);
-  -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
 }
 
@@ -1297,14 +1260,11 @@ dialog.confirm p {
   }
 
   .app-nav {
-    position: sticky;
-    top: 58px;
     z-index: 15;
     flex-direction: row;
     height: auto;
     margin: 0 -16px;
     padding: 8px 16px;
-    overflow-x: auto;
     background: color-mix(in srgb, var(--df-bg) 92%, transparent);
     border-bottom: 1px solid var(--df-border);
     scrollbar-width: none;
@@ -1324,7 +1284,6 @@ dialog.confirm p {
 
   .font-featured,
   .layout-cards {
-    grid-template-columns: 1fr 1fr 1fr;
     gap: 8px;
   }
 }

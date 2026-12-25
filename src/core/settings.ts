@@ -36,7 +36,6 @@ export const SURFACE_STYLES: readonly SurfaceStyle[] = ['solid', 'glass', 'clear
 export const WALLPAPER_FITS: readonly WallpaperFit[] = ['fill', 'fit', 'tile']
 export const WALLPAPER_PLACEMENTS: readonly WallpaperPlacement[] = ['window', 'cover']
 export const LINE_SPACINGS: readonly LineSpacing[] = ['tight', 'normal', 'relaxed']
-const WALLPAPER_KINDS: readonly WallpaperKind[] = ['none', 'image', 'animated', 'video', 'gradient', 'pattern', 'live']
 
 export const FONT_SIZE_MIN = 12
 export const FONT_SIZE_MAX = 32
@@ -53,8 +52,6 @@ export interface WallpaperRef {
   uploadId: string
   kind: WallpaperKind
   name: string
-  width: number
-  height: number
   /** Painted before the image itself has loaded. '' when unknown. */
   average: string
   /** Backs the "accent from wallpaper" option. '' when unknown. */
@@ -116,7 +113,7 @@ export interface DumbifySettings {
 
 export const NO_WALLPAPER: WallpaperRef = {
   source: 'none', presetId: '', uploadId: '', kind: 'none', name: '',
-  width: 0, height: 0, average: '', vibrant: '',
+  average: '', vibrant: '',
 }
 
 export const DEFAULT_SETTINGS: DumbifySettings = {
@@ -201,9 +198,8 @@ function bool(value: unknown, fallback: boolean): boolean {
 }
 
 function num(value: unknown, min: number, max: number, fallback: number, decimals = 0): number {
-  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN
-  if (!Number.isFinite(n)) return fallback
-  const clamped = Math.max(min, Math.min(max, n))
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  const clamped = Math.max(min, Math.min(max, value))
   const f = 10 ** decimals
   return Math.round(clamped * f) / f
 }
@@ -253,49 +249,38 @@ export function normalizeWallpaper(value: unknown): WallpaperRef {
   }
   const uploadId = str(value.uploadId, 80)
   if (!uploadId) return { ...NO_WALLPAPER }
-  const kind = pick(value.kind, WALLPAPER_KINDS, 'image')
   return {
     source,
     presetId: '',
     uploadId,
-    kind: kind === 'image' || kind === 'animated' || kind === 'video' ? kind : 'image',
+    kind: pick(value.kind, ['image', 'animated', 'video'] as const, 'image'),
     name: str(value.name, 120),
-    width: num(value.width, 0, 100000, 0),
-    height: num(value.height, 0, 100000, 0),
     average: optionalColor(value.average),
     vibrant: optionalColor(value.vibrant),
   }
 }
 
 function isLegacy(raw: Raw): boolean {
-  return raw.version === undefined && (
-    'theme' in raw || 'fontFamily' in raw || 'backgroundImage' in raw ||
-    'bgOpacity' in raw || 'fontColor' in raw || 'fontColorDark' in raw
-  )
+  return raw.version === undefined && 'theme' in raw
 }
 
 // Maps a v1 object onto v2 field names. Only the fields v1 had; normalizeSettings then
 // validates everything and fills the rest from defaults.
 function fromLegacy(raw: Raw): Raw {
-  const out: Raw = {}
-  if ('enabled' in raw) out.enabled = raw.enabled
-  if (raw.theme === 'light' || raw.theme === 'dark') out.mode = raw.theme
-  if ('fontSize' in raw) out.fontSize = raw.fontSize
-  if ('fontFamily' in raw) out.font = raw.fontFamily
   const light = optionalColor(raw.fontColor)
-  if (light && light !== LEGACY_DEFAULT_TEXT_LIGHT) out.textColorLight = light
   const dark = optionalColor(raw.fontColorDark)
-  if (dark && dark !== LEGACY_DEFAULT_TEXT_DARK) out.textColorDark = dark
-  if ('bgOpacity' in raw) out.surfaceOpacity = raw.bgOpacity
-  if (typeof raw.backgroundImage === 'string' && raw.backgroundImage.startsWith('data:')) {
-    out.wallpaper = {
-      source: 'upload',
-      uploadId: LEGACY_UPLOAD_ID,
-      kind: 'image',
-      name: 'Background image',
-    }
+  return {
+    enabled: raw.enabled,
+    mode: raw.theme,
+    fontSize: raw.fontSize,
+    font: raw.fontFamily,
+    textColorLight: light === LEGACY_DEFAULT_TEXT_LIGHT ? '' : light,
+    textColorDark: dark === LEGACY_DEFAULT_TEXT_DARK ? '' : dark,
+    surfaceOpacity: raw.bgOpacity,
+    wallpaper: legacyBackground(raw) && {
+      source: 'upload', uploadId: LEGACY_UPLOAD_ID, kind: 'image', name: 'Background image',
+    },
   }
-  return out
 }
 
 /**
@@ -304,8 +289,8 @@ function fromLegacy(raw: Raw): Raw {
  * out-of-range numbers are clamped; unknown ids fall back to their defaults.
  */
 export function normalizeSettings(input: unknown): DumbifySettings {
-  if (!isRecord(input)) return structuredCloneSettings(DEFAULT_SETTINGS)
-  const raw = isLegacy(input) ? fromLegacy(input) : input
+  const stored = isRecord(input) ? input : {}
+  const raw = isLegacy(stored) ? fromLegacy(stored) : stored
   const d = DEFAULT_SETTINGS
   return {
     version: SETTINGS_VERSION,
@@ -353,21 +338,14 @@ export function normalizeSettings(input: unknown): DumbifySettings {
   }
 }
 
-function structuredCloneSettings(s: DumbifySettings): DumbifySettings {
-  return { ...s, wallpaper: { ...s.wallpaper } }
-}
-
 /** Merges a partial update over current settings and re-validates the result. */
 export function applySettingsPatch(current: DumbifySettings, patch: Partial<DumbifySettings>): DumbifySettings {
   return normalizeSettings({ ...current, ...patch, version: SETTINGS_VERSION })
 }
 
-/** True when the stored object is v1 and still carries its background image inline. */
+/** The background image a v1 object still carries inline, or null. */
 export function legacyBackground(raw: unknown): string | null {
   if (!isRecord(raw) || raw.version !== undefined) return null
   const bg = raw.backgroundImage
   return typeof bg === 'string' && bg.startsWith('data:') ? bg : null
 }
-
-/** Settings that only exist to be flipped from the page, so resets can spare them. */
-export const RESET_PRESERVES: (keyof DumbifySettings)[] = ['enabled']

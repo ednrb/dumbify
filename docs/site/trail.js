@@ -17,7 +17,6 @@ if (fine && !still) {
   let lastX = -1e4
   let lastY = -1e4
   let running = false
-  let seed = 7
   let next = 0                     // which letter of the word comes next
 
   function size() {
@@ -52,12 +51,11 @@ if (fine && !still) {
     if (Math.hypot(e.clientX - lastX, e.clientY - lastY) < GAP) return
     lastX = e.clientX
     lastY = e.clientY
-    seed = (seed * 16807) % 2147483647
     glyphs.push({
-      x: e.clientX + ((seed % 9) - 4),
-      y: e.clientY + (((seed >> 4) % 9) - 4),
+      x: e.clientX + Math.random() * 8 - 4,
+      y: e.clientY + Math.random() * 8 - 4,
       ch: WORD[next],
-      red: seed % 7 === 0,
+      red: Math.random() < 1 / 7,
       born: performance.now(),
     })
     next = (next + 1) % WORD.length

@@ -3,34 +3,17 @@
 // can make them for an upload that arrived without them (a restored backup).
 
 import { paletteFromPixels } from './color.ts'
-import { MIN_EDGE, dataUrlToBlob, type StillInfo, type WallpaperRecord } from './wallpaper.ts'
+import { blobToDataUrl, dataUrlToBlob, tooSmall, type StillInfo, type WallpaperRecord } from './wallpaper.ts'
 
 /** Twice the size a gallery tile shows it at. */
 export const THUMB_WIDTH = 240
 export const THUMB_HEIGHT = 150
-
-function toBase64(bytes: Uint8Array): string {
-  const native = (bytes as Uint8Array & { toBase64?: () => string }).toBase64
-  if (typeof native === 'function') return native.call(bytes)
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  }
-  return btoa(bin)
-}
-
-async function encode(canvas: OffscreenCanvas): Promise<string> {
-  let blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.8 })
-  if (blob.type !== 'image/webp') blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 })
-  return `data:${blob.type};base64,${toBase64(new Uint8Array(await blob.arrayBuffer()))}`
-}
 
 /**
  * A thumbnail cropped the way the wallpaper fills a window, the image's colours and its
  * size - or null where this context cannot decode it.
  */
 export async function analyzeStill(dataUrl: string): Promise<StillInfo | null> {
-  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return null
   const blob = dataUrlToBlob(dataUrl)
   if (!blob) return null
   let bitmap: ImageBitmap
@@ -41,12 +24,11 @@ export async function analyzeStill(dataUrl: string): Promise<StillInfo | null> {
   }
   try {
     const { width, height } = bitmap
-    if (!width || !height) return null
     const thumb = new OffscreenCanvas(THUMB_WIDTH, THUMB_HEIGHT)
     const ctx = thumb.getContext('2d')
     if (!ctx) return null
     ctx.imageSmoothingQuality = 'high'
-    if (Math.min(width, height) < MIN_EDGE) {
+    if (tooSmall(width, height)) {
       // Too small to fill a window, so it tiles - and the thumbnail shows it tiled.
       const pattern = ctx.createPattern(bitmap, 'repeat')
       if (pattern) {
@@ -65,7 +47,8 @@ export async function analyzeStill(dataUrl: string): Promise<StillInfo | null> {
     if (!sctx) return null
     sctx.drawImage(bitmap, 0, 0, 48, 48)
     const palette = paletteFromPixels(sctx.getImageData(0, 0, 48, 48).data)
-    return { thumbUrl: await encode(thumb), average: palette.average, vibrant: palette.vibrant, width, height }
+    const thumbUrl = await blobToDataUrl(await thumb.convertToBlob({ type: 'image/webp', quality: 0.8 }))
+    return { thumbUrl, ...palette, width, height }
   } catch {
     return null
   } finally {

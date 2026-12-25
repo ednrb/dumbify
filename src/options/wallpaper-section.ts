@@ -1,5 +1,5 @@
 import { WALLPAPER_PRESETS, getPreset, type WallpaperPreset } from '../core/themes'
-import { NO_WALLPAPER, type DumbifySettings, type WallpaperRef } from '../core/settings'
+import { NO_WALLPAPER, type DumbifySettings } from '../core/settings'
 import {
   addUpload, completeUploads, deleteUpload, getUploads, getWallpaper, onUploadChange, onUploadsChange,
 } from '../core/storage'
@@ -8,7 +8,7 @@ import {
   computeAppearance, prefersReducedMotion, systemPrefersDark, wallpaperMoves, wallpaperShowing,
 } from '../core/appearance'
 import {
-  dataUrlToBlob, dimensionProblem, formatBytes, refFromUpload, uploadBadge,
+  dataUrlToBlob, formatBytes, refFromUpload, tooSmall, uploadBadge,
   type UploadSummary, type WallpaperRecord,
 } from '../core/wallpaper'
 import { isDark } from '../core/color'
@@ -116,7 +116,7 @@ class Stage {
         if (preset.kind === 'animated') el.classList.add('preset-art', 'is-live')
         this.setMedia(el, key)
       }
-      this.badges.replaceChildren(h('span', { class: preset.kind === 'animated' ? 'badge badge-live' : 'badge', text: KIND_LABEL[ref.kind] ?? 'Built-in' }),
+      this.badges.replaceChildren(h('span', { class: preset.kind === 'animated' ? 'badge badge-live' : 'badge', text: KIND_LABEL[ref.kind] }),
         h('span', { class: 'badge', text: preset.name }))
       return
     }
@@ -159,7 +159,7 @@ class Stage {
     }
     const dims = rec.width && rec.height ? `${rec.width}×${rec.height}` : ''
     this.badges.replaceChildren(
-      h('span', { class: rec.kind === 'image' ? 'badge' : 'badge badge-live', text: rec.kind === 'animated' && rec.mime === 'image/gif' ? 'GIF' : (KIND_LABEL[rec.kind] ?? 'Image') }),
+      h('span', { class: rec.kind === 'image' ? 'badge' : 'badge badge-live', text: rec.kind === 'animated' && rec.mime === 'image/gif' ? 'GIF' : KIND_LABEL[rec.kind] }),
       ...[rec.name, dims, rec.bytes ? formatBytes(rec.bytes) : ''].filter(Boolean).map((t) => h('span', { class: 'badge', text: t })),
     )
   }
@@ -183,7 +183,7 @@ class Stage {
 
 /** Fit for a wallpaper switched to: a small image tiles, and a video can't. */
 function fitFor(u: { kind: string; width: number; height: number }, s: S): S['wallpaperFit'] {
-  if (u.kind !== 'video' && u.width && u.height && dimensionProblem(u.width, u.height, false)) return 'tile'
+  if (u.kind !== 'video' && u.width && u.height && tooSmall(u.width, u.height)) return 'tile'
   return s.wallpaperFit === 'tile' ? 'fill' : s.wallpaperFit
 }
 
@@ -196,7 +196,6 @@ function uploadGallery(store: SettingsStore, focusAfterDelete: () => HTMLElement
   const grid = h('div', { class: 'card-group preset-grid upload-grid', role: 'radiogroup', 'aria-label': 'Your uploads' })
   const usage = h('span', { class: 'group-note' })
   const wrap = h('div', { class: 'uploads', hidden: true }, groupTitle('Your uploads', usage), grid)
-  let uploads: UploadSummary[] = []
   const inputs = new Map<string, HTMLInputElement>()
 
   const pick = (u: UploadSummary) => void store.commit({
@@ -270,9 +269,8 @@ function uploadGallery(store: SettingsStore, focusAfterDelete: () => HTMLElement
     void completeUploads(analyzeUpload).catch(() => {})
   }
 
-  const draw = (list: UploadSummary[]) => {
-    uploads = list
-    complete(list)
+  const draw = (uploads: UploadSummary[]) => {
+    complete(uploads)
     inputs.clear()
     wrap.hidden = uploads.length === 0
     const total = uploads.reduce((n, u) => n + u.bytes, 0)
@@ -307,7 +305,7 @@ function presetGallery(store: SettingsStore): HTMLElement {
     get: (s) => (s.wallpaper.source === 'preset' ? s.wallpaper.presetId : s.wallpaper.source === 'none' ? 'none' : ''),
     set: (v): Partial<S> => (v === 'none'
       ? { wallpaper: { ...NO_WALLPAPER } }
-      : { wallpaper: { ...NO_WALLPAPER, source: 'preset', presetId: v } as WallpaperRef, wallpaperEnabled: true }),
+      : { wallpaper: { ...NO_WALLPAPER, source: 'preset', presetId: v }, wallpaperEnabled: true }),
   })
   // Mark the live ones.
   group.querySelectorAll('.pick-card').forEach((card, i) => {
@@ -332,16 +330,16 @@ export function wallpaperSection(store: SettingsStore): HTMLElement {
     showError(null)
     stage.setBusy(/video/.test(file.type) ? 'Preparing your video…' : 'Preparing your wallpaper…')
     try {
-      const { record, info, tiled } = await processUpload(file)
-      const s = store.value
+      const { record, info } = await processUpload(file)
+      const fit = fitFor(record, store.value)
       const { settings, removed } = await addUpload(record, info, {
         wallpaperEnabled: true,
         wallpaperFocusX: 50,
         wallpaperFocusY: 50,
-        wallpaperFit: tiled ? 'tile' : s.wallpaperFit === 'tile' ? 'fill' : s.wallpaperFit,
+        wallpaperFit: fit,
       })
       store.replace(settings)
-      const message = tiled ? 'Small image - set to tile so it fills the window' : `Wallpaper set${record.kind !== 'image' ? ' - it’s animated' : ''}`
+      const message = fit === 'tile' ? 'Small image - set to tile so it fills the window' : `Wallpaper set${record.kind !== 'image' ? ' - it’s animated' : ''}`
       // The gallery keeps a handful; say so when one had to go to make room.
       toast(removed.length ? `${message}. Your oldest upload, “${removed[0].name || 'untitled'}”, made room for it.` : message)
     } catch (err) {
@@ -404,15 +402,11 @@ export function wallpaperSection(store: SettingsStore): HTMLElement {
     void stage.render(store.value)
   })
 
-  const moving = (s: S) => wallpaperMoves(s)
-  const windowed = (s: S) => s.wallpaper.source !== 'none' && s.wallpaperPlacement === 'window'
-  const hasWall = (s: S) => s.wallpaper.source !== 'none'
-
   const animateRow = row('Play animation', prefersReducedMotion()
     ? 'Your system asks for reduced motion, so animation stays paused on YouTube.'
     : 'Off shows a still frame. Also pauses when your system asks for reduced motion.',
   toggle(store, { label: 'Play animation', get: (s) => s.wallpaperAnimate, set: (v) => ({ wallpaperAnimate: v }) }))
-  showWhen(animateRow, store, moving)
+  showWhen(animateRow, store, wallpaperMoves)
 
   const fitSeg = segmented(store, {
     label: 'Fit',
@@ -458,37 +452,25 @@ export function wallpaperSection(store: SettingsStore): HTMLElement {
       get: (s) => s.surface,
       set: (v) => ({ surface: v }),
     })),
-    (() => {
-      const r = row('Opacity', 'Lower lets more of the wallpaper through.', slider(store, {
-        label: 'Panel opacity', min: 0.2, max: 1, step: 0.05,
-        get: (s) => s.surfaceOpacity, set: (v) => ({ surfaceOpacity: v }),
-        format: (v) => `${Math.round(v * 100)}%`,
-      }))
-      showWhen(r, store, (s) => s.surface === 'glass')
-      return r
-    })(),
-    (() => {
-      const r = row('Glass blur', 'Frosted glass over an animated wallpaper uses more battery.', slider(store, {
-        label: 'Glass blur', min: 2, max: 40, step: 1,
-        get: (s) => s.surfaceBlur, set: (v) => ({ surfaceBlur: v }),
-        format: (v) => `${v}px`,
-      }))
-      showWhen(r, store, (s) => s.surface === 'glass')
-      return r
-    })(),
-    (() => {
-      const r = row('Tint', 'Colour the panels. Theme uses the page colour; text adjusts to stay readable.', colorChoice(store, {
-        label: 'Panel tint',
-        get: (s) => s.surfaceTint,
-        set: (v) => ({ surfaceTint: v }),
-        fallback: () => getComputedStyle(document.documentElement).getPropertyValue('--df-bg').trim() || '#ffffff',
-      }))
-      showWhen(r, store, (s) => s.surface !== 'clear')
-      return r
-    })(),
+    showWhen(row('Opacity', 'Lower lets more of the wallpaper through.', slider(store, {
+      label: 'Panel opacity', min: 0.2, max: 1, step: 0.05,
+      get: (s) => s.surfaceOpacity, set: (v) => ({ surfaceOpacity: v }),
+      format: (v) => `${Math.round(v * 100)}%`,
+    })), store, (s) => s.surface === 'glass'),
+    showWhen(row('Glass blur', 'Frosted glass over an animated wallpaper uses more battery.', slider(store, {
+      label: 'Glass blur', min: 2, max: 40, step: 1,
+      get: (s) => s.surfaceBlur, set: (v) => ({ surfaceBlur: v }),
+      format: (v) => `${v}px`,
+    })), store, (s) => s.surface === 'glass'),
+    showWhen(row('Tint', 'Colour the panels. Theme uses the page colour; text adjusts to stay readable.', colorChoice(store, {
+      label: 'Panel tint',
+      get: (s) => s.surfaceTint,
+      set: (v) => ({ surfaceTint: v }),
+      fallback: () => getComputedStyle(document.documentElement).getPropertyValue('--df-bg').trim() || '#ffffff',
+    })), store, (s) => s.surface !== 'clear'),
     legibility,
   )
-  showWhen(panels, store, windowed)
+  showWhen(panels, store, (s) => s.wallpaper.source !== 'none' && s.wallpaperPlacement === 'window')
 
   const adjust = h('div', null,
     groupTitle('Adjust'),
@@ -516,7 +498,7 @@ export function wallpaperSection(store: SettingsStore): HTMLElement {
     })),
     panels,
   )
-  showWhen(adjust, store, hasWall)
+  showWhen(adjust, store, (s) => s.wallpaper.source !== 'none')
 
   const status = h('span', { class: 'hint' })
   store.subscribe((s) => {

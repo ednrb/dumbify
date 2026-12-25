@@ -4,28 +4,9 @@
 
 :root {
   --df-bg: #f7f5ee;
-  --df-wall-base: var(--df-bg);
-  --df-sidebar: #efece3;
-  --df-surface: #fffdf8;
   --df-text: #2a2926;
-  --df-text-2: #67635a;
-  --df-text-3: #8f8a7e;
-  --df-border: #e2ded2;
-  --df-border-strong: #d0cbbe;
-  --df-hover: rgba(42, 41, 38, 0.055);
-  --df-active: rgba(42, 41, 38, 0.09);
-  --df-accent: #b0472a;
-  --df-accent-text: #b0472a;
-  --df-accent-fg: #ffffff;
-  --df-accent-soft: rgba(176, 71, 42, 0.13);
-  --df-focus: rgba(176, 71, 42, 0.55);
-  --df-shadow: rgba(15, 15, 15, 0.12);
-  --df-live: #dc3e42;
-  --df-font-ui: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Helvetica, Arial, sans-serif;
+  --df-font-ui: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Inter Tight", Helvetica, Arial, sans-serif;
   --df-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --df-radius-sm: 4px;
-  --df-radius: 6px;
-  --df-radius-lg: 12px;
 
   color-scheme: light;
   font-family: var(--df-font-ui);
@@ -53,14 +34,10 @@ body {
   margin: 0;
   font-family: var(--df-font-ui);
   font-size: 14px;
-  line-height: 1.5;
-  color: var(--df-text);
 }
 
 button,
-input,
-select,
-textarea {
+input {
   font: inherit;
   color: inherit;
 }
@@ -75,15 +52,13 @@ textarea {
 }
 
 .sr-only {
-  position: absolute !important;
-  width: 1px !important;
-  height: 1px !important;
-  padding: 0 !important;
-  margin: -1px !important;
-  overflow: hidden !important;
-  clip: rect(0 0 0 0) !important;
-  white-space: nowrap !important;
-  border: 0 !important;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 [hidden] {
@@ -124,7 +99,6 @@ textarea {
 
 .row-title {
   font-weight: 500;
-  color: var(--df-text);
 }
 
 .row-desc {
@@ -142,11 +116,6 @@ textarea {
   max-width: 100%;
 }
 
-.row-stacked > .row-control {
-  flex: 1;
-  display: block;
-}
-
 /* ---- Switch ---- */
 
 .switch {
@@ -162,7 +131,7 @@ textarea {
   transition: background-color 160ms;
 }
 
-.switch-knob {
+.df-switch {
   position: absolute;
   top: 2px;
   left: 2px;
@@ -178,13 +147,8 @@ textarea {
   background: var(--df-accent);
 }
 
-.switch[aria-checked="true"] .switch-knob {
+.switch[aria-checked="true"] .df-switch {
   transform: translateX(16px);
-}
-
-.switch:disabled {
-  opacity: 0.45;
-  cursor: default;
 }
 
 /* ---- Segmented ---- */
@@ -246,10 +210,6 @@ textarea {
   height: 16px;
 }
 
-.seg-compact .seg-face {
-  padding: 0 9px;
-}
-
 /* ---- Range ---- */
 
 .range-wrap {
@@ -259,13 +219,11 @@ textarea {
 }
 
 .range {
-  --fill: 50%;
   width: 190px;
   height: 22px;
   margin: 0;
   background: transparent;
   cursor: pointer;
-  -webkit-appearance: none;
   appearance: none;
 }
 
@@ -276,7 +234,6 @@ textarea {
 }
 
 .range::-webkit-slider-thumb {
-  -webkit-appearance: none;
   appearance: none;
   width: 16px;
   height: 16px;
@@ -321,11 +278,6 @@ textarea {
   box-shadow: 0 0 0 5px var(--df-accent-soft), 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
-.range:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .range-value {
   min-width: 50px;
   text-align: right;
@@ -363,11 +315,6 @@ textarea {
 .btn .df-icon {
   width: 16px;
   height: 16px;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .btn-primary {
@@ -484,7 +431,6 @@ textarea {
 
 .card-group {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 14px 12px;
 }
 
@@ -499,8 +445,6 @@ textarea {
 
 .pick-card .art {
   position: relative;
-  display: block;
-  width: 100%;
   aspect-ratio: 16 / 10.5;
   overflow: hidden;
   border-radius: 10px;
@@ -568,7 +512,7 @@ textarea {
 
 /* A theme, drawn in its own colours: sidebar, title, rows, accent. */
 .theme-art {
-  display: flex !important;
+  display: flex;
   background: var(--t-bg);
 }
 
@@ -583,7 +527,6 @@ textarea {
 }
 
 .theme-art .ta-side i {
-  display: block;
   height: 4px;
   border-radius: 2px;
   background: var(--t-text3);
@@ -714,21 +657,6 @@ textarea {
   opacity: 1;
 }
 
-.swatch-custom input[type="color"] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-  border: 0;
-  padding: 0;
-}
-
-.swatch-wall .swatch-face {
-  background: var(--swatch, var(--df-hover));
-}
-
 /* ---- Check chips ---- */
 
 .check-chips {
@@ -782,7 +710,6 @@ textarea {
 /* ---- Brand ---- */
 
 .df-brand-mark {
-  display: block;
   width: 26px;
   height: 15px;
   flex: none;
@@ -823,7 +750,6 @@ textarea {
 }
 
 .toast .df-icon {
-  flex: none;
   width: 16px;
   height: 16px;
 }
@@ -839,8 +765,6 @@ textarea {
   border: 0;
   border-radius: var(--df-radius-sm);
   background: transparent;
-  color: inherit;
-  font: inherit;
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;

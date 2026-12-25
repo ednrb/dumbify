@@ -2,29 +2,17 @@
 // answering clicks the way the reading view does. It owns the demo's settings, so a click
 // inside the frame and a control outside it never disagree.
 //
-//   page -> demo  { type: 'dumbify:demo-set', look | theme | dark | layout | page }
-//                 (with none of them, it just asks for the state)
-//   demo -> page  { type: 'dumbify:demo', look, theme, dark, layout, page, themes }
+//   page -> demo  { type: 'dumbify:demo-set', look }
+//   demo -> page  { type: 'dumbify:demo', look }
 //
 // The starting look comes from the hash (#look=paper&mode=dark), so the first frame is
 // already the right one.
 
 import '../preview/index.ts'
-import { normalizeSettings, type DumbifySettings, type FeedLayout } from '../core/settings.ts'
+import { normalizeSettings, type DumbifySettings } from '../core/settings.ts'
 import { LOOKS, getLook, lookPatch, matchesLook } from '../core/looks.ts'
-import { THEMES } from '../core/themes.ts'
 import { isModKey } from '../ui/routes.ts'
 
-interface Command {
-  type?: string
-  look?: string
-  theme?: string
-  dark?: boolean
-  layout?: string
-  page?: string
-}
-
-const LAYOUTS: readonly string[] = ['list', 'cards', 'table']
 const framed = parent !== window
 const hash = new URLSearchParams(location.hash.slice(1))
 
@@ -41,42 +29,24 @@ function update(patch: Partial<DumbifySettings> = {}) {
   window.postMessage({ type: 'dumbify:preview', settings, page, video, systemDark: false }, location.origin)
 }
 
-// Sent once the preview has drawn (see the listener below), so the page can reveal the
-// frame without a flash of the stored-settings default. The theme list rides along every
-// time: the page may have missed the first message, if it loaded after the demo did.
+// Sent once the preview has drawn (see the listener below), so the looks bar follows
+// clicks made inside the frame.
 function tellPage() {
   if (!framed) return
   parent.postMessage({
     type: 'dumbify:demo',
     look: LOOKS.find((l) => matchesLook(settings, l))?.id ?? '',
-    theme: settings.mode === 'dark' ? settings.darkTheme : settings.lightTheme,
-    dark: settings.mode === 'dark',
-    layout: settings.layout,
-    page,
-    themes: THEMES.map(({ id, name, scheme, bg, accent }) => ({ id, name, scheme, bg, accent })),
   }, location.origin)
 }
 
 // Registered after the preview's own listener, so this runs once it has rendered.
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin) return
-  const c = e.data as Command
+  const c = e.data as { type?: string; look?: string }
   if (e.source === window && c?.type === 'dumbify:preview') return tellPage()
   if (!framed || e.source !== parent || c?.type !== 'dumbify:demo-set') return
   const look = getLook(c.look ?? '')
-  const theme = THEMES.find((t) => t.id === c.theme)
   if (look) update(lookPatch(look, settings))
-  else if (theme) update(theme.scheme === 'dark' ? { mode: 'dark', darkTheme: theme.id } : { mode: 'light', lightTheme: theme.id })
-  else if (typeof c.dark === 'boolean') update({ mode: c.dark ? 'dark' : 'light' })
-  else if (c.layout && LAYOUTS.includes(c.layout)) {
-    page = 'feed'
-    update({ layout: c.layout as FeedLayout })
-  } else if (c.page === 'feed' || c.page === 'watch') {
-    page = c.page
-    update()
-  } else {
-    tellPage()
-  }
 })
 
 const root = document.getElementById('dumbify-root') as HTMLElement
