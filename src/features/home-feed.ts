@@ -26,6 +26,9 @@ function relativeFormats(lang: string): Intl.RelativeTimeFormat[] {
   }
 }
 
+// Whole words, so a phrase can be found inside a longer one. Languages differ on spaces around the number.
+const words = (text: string) => ` ${text.toLowerCase().replace(/\d+/g, ' $& ').trim().replace(/\s+/g, ' ')} `
+
 // "5 days ago" or "5d ago" as days, or null for a date it can't read. The "ago" matters:
 // without it, the "3 S" of "vor 3 Stunden" would pass for seconds.
 function daysAgo(text: string, formats: Intl.RelativeTimeFormat[]): number | null {
@@ -36,16 +39,17 @@ function daysAgo(text: string, formats: Intl.RelativeTimeFormat[]): number | nul
   const time = date ? new Date(date[0]).getTime() : NaN
   if (!Number.isNaN(time)) return Math.max(0, Math.round((Date.now() - time) / 86400000))
 
-  // Compare the whole past phrase, including word order and plurals, in YouTube's language.
+  // Look for the whole past phrase, including word order and plurals, in YouTube's language.
+  // A past stream has a word more: "Emitido hace 3 horas".
   const digits = text.match(/\d+/)
   if (!digits || !formats.length) return null
   const n = Number(digits[0])
   if (!Number.isSafeInteger(n)) return null
   // Accept the Hindi month forms महीना and महीने alongside Intl's माह.
-  const phrase = text.replace(/महीन[ाे]/, 'माह').replace(/\s/g, '')
+  const phrase = words(text.replace(/महीन[ाे]/, 'माह'))
   for (const format of formats) {
     for (const [unit, days] of Object.values(UNITS)) {
-      if (format.format(-n, unit).replace(/\s/g, '') === phrase) return n * days
+      if (phrase.includes(words(format.format(-n, unit)))) return n * days
     }
   }
   return null

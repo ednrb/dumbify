@@ -605,6 +605,12 @@ describe('reading view', { skip }, () => {
     assert.deepEqual(await p.locator('.df-group-count').allTextContents(), ['1', '3'])
   })
 
+  test('subscriptions: a past stream counts from its date in the page language', async () => {
+    const p = await subscriptions(published(['hace 3 horas', 'Emitido hace 5 horas', 'Emitido hace 2 días', 'Emitido dentro de 2 días']), undefined, 'es')
+    assert.deepEqual(await groupNames(p), ['Today', 'Past week', 'Unknown'])
+    assert.deepEqual(await p.locator('.df-group-count').allTextContents(), ['2', '1', '1'])
+  })
+
   for (const [lang, dates] of [
     ['de-DE', ['vor 3 Stunden', 'vor 1 Tag', 'vor 2 Tagen', 'vor 3 Wochen', 'vor 5 Monaten']],
     ['es', ['hace 3 horas', 'hace 1 día', 'hace 2 días', 'hace 3 semanas', 'hace 5 meses']],
