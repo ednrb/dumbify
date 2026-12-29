@@ -577,9 +577,10 @@ describe('reading view', { skip }, () => {
   const published = (dates) => sampleVideos(dates.length).map((v, i) => ({ ...v, live: false, published: dates[i] }))
   const groupNames = (p) => p.locator('.df-date-group-header > span:first-child').allTextContents()
 
-  async function subscriptions(videos, token) {
+  async function subscriptions(videos, token, lang = '') {
     const p = await h.context.newPage()
-    await p.route('**/feed/subscriptions', (r) => r.fulfill({ contentType: 'text/html', body: subscriptionsPage(videos, token) }))
+    const body = subscriptionsPage(videos, token).replace('<html>', `<html lang="${lang}">`)
+    await p.route('**/feed/subscriptions', (r) => r.fulfill({ contentType: 'text/html', body }))
     await p.goto('https://www.youtube.com/feed/subscriptions')
     await p.waitForSelector('.df-item-row:not(.df-skeleton)')
     return p
@@ -597,6 +598,27 @@ describe('reading view', { skip }, () => {
     assert.equal(await p.locator('.df-date-group-header').count(), 0)
     assert.equal(await p.getByRole('button', { name: 'Today', exact: true }).isVisible(), false)
   })
+
+  test('subscriptions: only past dates in the page language count', async () => {
+    const p = await subscriptions(published(['vor 3 Std.', 'in 3 Tagen', '2 Aufrufe', 'hace 2 días']), undefined, 'de')
+    assert.deepEqual(await groupNames(p), ['Today', 'Unknown'])
+    assert.deepEqual(await p.locator('.df-group-count').allTextContents(), ['1', '3'])
+  })
+
+  for (const [lang, dates] of [
+    ['de-DE', ['vor 3 Stunden', 'vor 1 Tag', 'vor 2 Tagen', 'vor 3 Wochen', 'vor 5 Monaten']],
+    ['es', ['hace 3 horas', 'hace 1 día', 'hace 2 días', 'hace 3 semanas', 'hace 5 meses']],
+    ['hi', ['3 घंटे पहले', '1 दिन पहले', '2 दिन पहले', '3 सप्ताह पहले', '5 महीने पहले']],
+  ]) {
+    test(`subscriptions: group and filter dates in the page language (${lang})`, async () => {
+      const p = await subscriptions(published([...dates, '']), undefined, lang)
+      assert.deepEqual(await groupNames(p), ['Today', 'Yesterday', 'Past week', 'Past month', 'Older', 'Unknown'])
+      for (const [name, rows] of [['Today', 1], ['Since yesterday', 2], ['This week', 3], ['This month', 4], ['All', 6]]) {
+        await p.getByRole('button', { name, exact: true }).click()
+        assert.equal(await p.locator('.df-item-row').count(), rows, name)
+      }
+    })
+  }
 
   test('subscriptions: live and scheduled streams come first, and count as today', async () => {
     const videos = published(['2h ago', '1d ago', '', ''])

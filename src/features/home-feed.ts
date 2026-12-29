@@ -11,25 +11,49 @@ import { UI_LOCALE } from '../ui/routes'
 import { icon, svg, type IconName } from '../ui/icons'
 import { setCrumbs } from './shell'
 
-const UNIT_DAYS: Record<string, number> = { s: 0, m: 0, h: 0, d: 1, w: 7, mo: 30, y: 365 }
+const UNITS: Record<string, [Intl.RelativeTimeFormatUnit, number]> = {
+  s: ['second', 0], m: ['minute', 0], h: ['hour', 0], d: ['day', 1],
+  w: ['week', 7], mo: ['month', 30], y: ['year', 365],
+}
+
+function relativeFormats(lang: string): Intl.RelativeTimeFormat[] {
+  if (!lang || /^en(-|$)/i.test(lang)) return []
+  try {
+    if (!Intl.RelativeTimeFormat.supportedLocalesOf(lang).length) return []
+    return [new Intl.RelativeTimeFormat(lang), new Intl.RelativeTimeFormat(lang, { style: 'short' })]
+  } catch {
+    return [] // An invalid page language shouldn't break the feed.
+  }
+}
 
 // "5 days ago" or "5d ago" as days, or null for a date it can't read. The "ago" matters:
 // without it, the "3 S" of "vor 3 Stunden" would pass for seconds.
-function daysAgo(text: string): number | null {
+function daysAgo(text: string, formats: Intl.RelativeTimeFormat[]): number | null {
   const m = text.toLowerCase().match(/(\d+)\s*(mo|[smhdwy])[a-z]*\.?\s+ago\b/)
-  if (m) return Number(m[1]) * UNIT_DAYS[m[2]]
+  if (m) return Number(m[1]) * UNITS[m[2]][1]
   if (/\byesterday\b/i.test(text)) return 1
   const date = text.match(/[a-z]{3,9} \d{1,2}, \d{4}$/i)
   const time = date ? new Date(date[0]).getTime() : NaN
-  return Number.isNaN(time) ? null : Math.max(0, Math.round((Date.now() - time) / 86400000))
+  if (!Number.isNaN(time)) return Math.max(0, Math.round((Date.now() - time) / 86400000))
+
+  // Compare the whole past phrase, including word order and plurals, in YouTube's language.
+  const digits = text.match(/\d+/)
+  if (!digits || !formats.length) return null
+  const n = Number(digits[0])
+  if (!Number.isSafeInteger(n)) return null
+  // Accept the Hindi month forms महीना and महीने alongside Intl's माह.
+  const phrase = text.replace(/महीन[ाे]/, 'माह').replace(/\s/g, '')
+  for (const format of formats) {
+    for (const [unit, days] of Object.values(UNITS)) {
+      if (format.format(-n, unit).replace(/\s/g, '') === phrase) return n * days
+    }
+  }
+  return null
 }
 
-const daysOld = (v: Video) => v.live || v.upcoming ? 0 : daysAgo(v.published)
-
-function dateBucket(v: Video): string {
+function dateBucket(v: Video, days: number | null): string {
   if (v.live) return 'Live now'
   if (v.upcoming) return 'Scheduled'
-  const days = daysOld(v)
   if (days === null) return 'Unknown'
   if (days <= 0) return 'Today'
   if (days === 1) return 'Yesterday'
@@ -508,7 +532,10 @@ export const homeFeedFeature: Feature = {
     const allSubscriptions: Video[] = []
     const subscriptionGroups = new Map<string, ReturnType<typeof dateGroup> & { size: number; age: number }>()
     let lastDays = 0
-    // False until some video's date can be read. YouTube in another language sends none.
+    // Read each distinct date once, even when the filters regroup the whole feed.
+    const formats = toolbar ? relativeFormats(document.documentElement.lang) : []
+    const dates = new Map<string, number | null>()
+    const daysOld = (v: Video) => v.live || v.upcoming ? 0 : dates.get(v.published) ?? null
     let hasDates = false
     let emptyPages = 0
     const creatorOptions = new Map<string, HTMLOptionElement>()
@@ -587,7 +614,7 @@ export const homeFeedFeature: Feature = {
       const oldest = hasDates ? DATE_FILTERS[subscriptionsFilter] : Infinity
       const shown = videos.filter((v) => (daysOld(v) ?? Infinity) <= oldest)
       emptyPages = shown.length ? 0 : emptyPages + 1
-      const page = groupBy(shown, (v) => byCreator ? v.channel || 'Unknown' : hasDates ? dateBucket(v) : '')
+      const page = groupBy(shown, (v) => byCreator ? v.channel || 'Unknown' : hasDates ? dateBucket(v, daysOld(v)) : '')
       const before = subscriptionGroups.size
       for (const [label, items] of page) {
         let bucket = subscriptionGroups.get(label)
@@ -646,7 +673,8 @@ export const homeFeedFeature: Feature = {
         const hadDates = hasDates
         for (const v of newVids) {
           allSubscriptions.push(v)
-          const days = daysAgo(v.published)
+          if (!dates.has(v.published)) dates.set(v.published, daysAgo(v.published, formats))
+          const days = dates.get(v.published) ?? null
           if (days !== null) { lastDays = days; hasDates = true }
         }
         toolbar!.dates.hidden = !hasDates
